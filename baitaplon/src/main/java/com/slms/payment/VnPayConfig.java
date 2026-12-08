@@ -80,11 +80,28 @@ public final class VnPayConfig {
         if (configured != null) {
             return configured;
         }
-        return "https://localhost:" + serverPort + "/api/vnpay/return";
+
+        // Render tự inject RENDER_EXTERNAL_URL = https://xxx.onrender.com
+        String renderExternal = firstNonBlank(
+                System.getenv("RENDER_EXTERNAL_URL"),
+                System.getenv("RENDER_EXTERNAL_HOSTNAME")
+        );
+        if (renderExternal != null) {
+            String base = renderExternal.startsWith("http")
+                    ? renderExternal
+                    : "https://" + renderExternal;
+            if (base.endsWith("/")) {
+                base = base.substring(0, base.length() - 1);
+            }
+            return base + "/api/vnpay/return";
+        }
+
+        // Local: dùng http vì Java HttpServer không có SSL
+        return "http://localhost:" + serverPort + "/api/vnpay/return";
     }
 
     public static String localPayPage(int serverPort) {
-        return "https://localhost:" + serverPort + "/client/vnpay-sandbox.html";
+        return "http://localhost:" + serverPort + "/client/vnpay-sandbox.html";
     }
 
     private static String firstNonBlank(String... values) {

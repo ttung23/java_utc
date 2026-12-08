@@ -47,18 +47,29 @@ public class VnPayHandler implements HttpHandler {
         }
 
         String path = exchange.getRequestURI().getPath();
+        if (path != null && path.endsWith("/") && path.length() > 1) {
+            path = path.substring(0, path.length() - 1);
+        }
 
         try {
             if (path.equals("/api/vnpay/create-payment") && "POST".equals(method)) {
                 handleCreatePayment(exchange);
-            } else if (path.equals("/api/vnpay/return") && "GET".equals(method)) {
+            } else if (path.equals("/api/vnpay/return") && ("GET".equals(method) || "HEAD".equals(method))) {
+                if ("HEAD".equals(method)) {
+                    exchange.sendResponseHeaders(200, -1);
+                    return;
+                }
                 handleReturn(exchange);
             } else if (path.equals("/api/vnpay/demo-complete") && "GET".equals(method)) {
                 handleDemoComplete(exchange);
-            } else if (path.equals("/api/vnpay/ipn") && "GET".equals(method)) {
+            } else if (path.equals("/api/vnpay/ipn") && ("GET".equals(method) || "HEAD".equals(method))) {
+                if ("HEAD".equals(method)) {
+                    exchange.sendResponseHeaders(200, -1);
+                    return;
+                }
                 handleIpn(exchange);
             } else {
-                HttpHelper.sendJsonResponse(exchange, 404, ApiResponse.error("Endpoint VNPay không tồn tại"));
+                HttpHelper.sendJsonResponse(exchange, 404, ApiResponse.error("Endpoint VNPay không tồn tại: " + method + " " + path));
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
             HttpHelper.sendJsonResponse(exchange, 400, ApiResponse.error(e.getMessage()));
@@ -117,7 +128,8 @@ public class VnPayHandler implements HttpHandler {
         String txnRef = String.valueOf(result.getOrDefault("txnRef", ""));
         String amount = String.valueOf(result.getOrDefault("amount", "0"));
 
-        String redirect = "/client/payment-result.html"
+        String redirect = publicOrigin()
+                + "/client/payment-result.html"
                 + "?status=" + url(status)
                 + "&success=" + success
                 + "&txnRef=" + url(txnRef)
@@ -125,6 +137,27 @@ public class VnPayHandler implements HttpHandler {
                 + "&message=" + url(message);
 
         HttpHelper.sendRedirect(exchange, redirect);
+    }
+
+    /** Origin public (Render) hoặc rỗng để dùng relative path khi local. */
+    private static String publicOrigin() {
+        String configured = System.getenv("VNPAY_RETURN_URL");
+        if (configured != null && !configured.isBlank()) {
+            // https://host/api/vnpay/return -> https://host
+            int idx = configured.indexOf("/api/vnpay/");
+            if (idx > 0) {
+                return configured.substring(0, idx);
+            }
+        }
+        String render = System.getenv("RENDER_EXTERNAL_URL");
+        if (render != null && !render.isBlank()) {
+            return render.endsWith("/") ? render.substring(0, render.length() - 1) : render;
+        }
+        String host = System.getenv("RENDER_EXTERNAL_HOSTNAME");
+        if (host != null && !host.isBlank()) {
+            return "https://" + host;
+        }
+        return "";
     }
 
     private void handleDemoComplete(HttpExchange exchange) throws IOException {
