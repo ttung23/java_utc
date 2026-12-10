@@ -1,0 +1,487 @@
+================================================================================
+  TÀI LIỆU PHẦN C1 — CỔNG ĐỘC GIẢ
+  VÀO HỆ THỐNG VÀ HỒ SƠ CÁ NHÂN
+  Người phụ trách: C1
+================================================================================
+
+Phần này gồm: đăng ký thẻ, đăng nhập, trang chủ, hồ sơ, đổi mật khẩu,
+bắt buộc đăng nhập, đăng xuất.
+
+Các phần khác dựa vào phiên đăng nhập do C1 tạo:
+  C2 dùng phiên để mượn sách
+  C3 dùng phiên để xem phiếu, đặt trước, nộp phạt
+
+Cổng độc giả: /client/
+Tài khoản demo: RD001 / 123456
+Phiên đăng nhập trên máy chủ sống khoảng 12 giờ.
+
+
+--------------------------------------------------------------------------------
+1. PHẠM VI FILE VÀ TRÁCH NHIỆM
+--------------------------------------------------------------------------------
+
+Giao diện
+  client/login.html          Đăng nhập độc giả
+  client/register.html       Đăng ký thẻ mới
+  client/index.html          Trang chủ
+  client/profile.html        Hồ sơ thẻ, sửa thông tin, đổi mật khẩu, thông báo
+  client/js/client.js        Phiên đăng nhập, menu đầu trang, kiểm tra đăng nhập,
+                             đăng xuất, hàm gọi máy chủ
+
+Máy chủ (tên lớp chỉ để đối chiếu mã nguồn)
+  AuthHandler                Nhận yêu cầu đăng nhập, đăng ký, hồ sơ, mật khẩu
+  AuthService                Kiểm tra mật khẩu, tạo phiên, ghi độc giả
+  SessionStore               Giữ phiên đang hiệu lực
+  PasswordUtil               Băm mật khẩu bằng SHA-256 có muối, rồi đối chiếu
+  ReaderHandler              Trả hồ sơ kèm điều kiện mượn
+  ClientPortalHandler        Thống kê cá nhân và thông báo
+  ReaderPortalService        Tính số phiếu, quá hạn, đặt trước, nợ phạt
+
+Bảng dữ liệu
+  Độc giả (READERS)
+    reader_id        mã độc giả, khóa chính
+    full_name        họ tên
+    reader_type      STUDENT hoặc LECTURER
+    expiry_date      hạn thẻ
+    balance_fine     tổng nợ phạt
+    status           ACTIVE / EXPIRED / BLOCKED
+    email, phone
+    password_hash    mật khẩu đã băm
+
+
+--------------------------------------------------------------------------------
+2. PHIÊN ĐĂNG NHẬP LƯU Ở ĐÂU
+--------------------------------------------------------------------------------
+
+Sau đăng nhập thành công, trình duyệt lưu vào sessionStorage:
+  slms_token         mã phiên
+  slms_reader_id     mã độc giả
+  slms_reader_name   tên hiển thị
+  slms_role          vai trò, với độc giả là READER
+
+Mỗi lần gọi máy chủ, hàm gọi API gắn mã phiên vào header:
+  Authorization: Bearer <mã phiên>
+
+Máy chủ giữ phiên trong SessionStore khoảng 12 giờ.
+Đóng tab thì sessionStorage mất, phải đăng nhập lại.
+Giỏ mượn không thuộc phiên: giỏ nằm ở localStorage, phần C2 quản lý.
+
+Hàm kiểm tra đăng nhập (requireLogin):
+  Đọc mã độc giả và mã phiên.
+  Thiếu một trong hai thì chuyển sang login.html và trả về rỗng.
+  Đủ thì trả về mã độc giả để trang gọi dữ liệu tiếp.
+
+
+--------------------------------------------------------------------------------
+3. LUỒNG ĐĂNG KÝ THẺ
+--------------------------------------------------------------------------------
+
+Màn hình: client/register.html
+Người dùng chưa cần đăng nhập.
+
+Bước 1. Mở trang đăng ký từ liên kết trên trang đăng nhập.
+Bước 2. Nhập:
+        họ tên
+        đối tượng: sinh viên / giảng viên / học viên sau đại học hoặc khách
+        email
+        số điện thoại
+        mật khẩu, giao diện bắt buộc ít nhất 6 ký tự
+Bước 3. Bấm “Hoàn tất đăng ký thẻ”.
+Bước 4. Trình duyệt gửi POST /api/auth/register với:
+        fullName, readerType, email, phone, password
+Bước 5. AuthHandler chuyển dữ liệu sang AuthService.registerReader.
+Bước 6. Máy chủ kiểm tra:
+        họ tên trống          → lỗi “Họ tên không được để trống”
+        mật khẩu dưới 6 ký tự → lỗi “Mật khẩu tối thiểu 6 ký tự”
+        loại không thuộc STUDENT hoặc LECTURER → lưu thành STUDENT
+        Lưu ý khi bảo vệ: form có lựa chọn TEACHER và PUBLIC,
+        nhưng hệ thống chỉ nhận STUDENT và LECTURER.
+        Hai lựa chọn kia bị đưa về STUDENT.
+Bước 7. Sinh mã độc giả dạng RD + thời điểm + 3 chữ số ngẫu nhiên.
+Bước 8. Tạo bản ghi độc giả:
+        hạn thẻ = hôm nay + 2 năm
+        nợ phạt = 0
+        trạng thái = ACTIVE
+        mật khẩu được băm SHA-256 kèm muối ngẫu nhiên rồi mới lưu
+Bước 9. Máy chủ cũng tạo một phiên cho tài khoản mới, trả về mã độc giả.
+        Giao diện hiện tại không lưu phiên này.
+Bước 10. Hiện hộp thoại báo mã độc giả vừa cấp.
+Bước 11. Chuyển sang trang đăng nhập để người dùng đăng nhập bằng mã vừa cấp.
+
+Nhánh lỗi
+  Thiếu họ tên, mật khẩu ngắn, hoặc lỗi ghi dữ liệu:
+    hiện khung báo lỗi đỏ, ở lại trang đăng ký, không tạo thẻ thành công.
+
+Dữ liệu thay đổi khi thành công
+  Thêm 1 dòng vào bảng READERS.
+
+
+--------------------------------------------------------------------------------
+4. LUỒNG ĐĂNG NHẬP
+--------------------------------------------------------------------------------
+
+Màn hình: client/login.html
+
+Bước 1. Mở /client/login.html.
+        Form demo điền sẵn RD001 và 123456.
+Bước 2. Nếu trình duyệt đã có mã phiên và mã độc giả:
+        chuyển thẳng sang index.html, không hiện lại form.
+Bước 3. Nhập mã độc giả và mật khẩu, bấm đăng nhập.
+Bước 4. Nút bị khóa, đổi chữ thành “Đang xác thực thông tin...”.
+Bước 5. Gửi POST /api/auth/login với:
+        mode = reader
+        readerId
+        password
+Bước 6. AuthHandler thấy mode không phải staff nên gọi loginReader.
+Bước 7. Tìm độc giả theo mã.
+        Không thấy → “Không tìm thấy độc giả: <mã>”
+Bước 8. Nếu chưa có mật khẩu đã lưu:
+        “Tài khoản chưa thiết lập mật khẩu. Liên hệ thủ thư.”
+Bước 9. Đối chiếu mật khẩu với bản đã băm.
+        Sai → “Mật khẩu không đúng”
+Bước 10. Tạo phiên:
+        vai trò READER
+        mã độc giả
+        họ tên
+        hạn phiên = hiện tại + 12 giờ
+        lưu phiên vào SessionStore
+Bước 11. Trả về mã phiên, mã người dùng, tên, vai trò, trạng thái thẻ, loại độc giả.
+Bước 12. Trình duyệt gọi setSession, lưu 4 giá trị vào sessionStorage.
+Bước 13. Hiện lời chào “Xin chào bạn đọc ...”.
+Bước 14. Sau khoảng 500 mili giây chuyển sang index.html.
+
+Nhánh lỗi
+  Sai mã hoặc sai mật khẩu:
+    hiện khung báo lỗi đỏ trên form
+    ở lại trang đăng nhập
+    không lưu phiên
+
+Liên kết khác trên trang này
+  “Đăng ký thẻ mới” → register.html
+  “Đăng nhập hệ thống quản lý” → ../staff-login.html
+  Cổng cán bộ dùng tên đăng nhập, không dùng mã thẻ độc giả.
+
+
+--------------------------------------------------------------------------------
+5. LUỒNG BẮT BUỘC ĐĂNG NHẬP
+--------------------------------------------------------------------------------
+
+Áp dụng khi mở các trang cá nhân: hồ sơ, giỏ mượn, phiếu mượn,
+đặt trước, khoản phạt.
+
+Bước 1. Trang gọi requireLogin khi bắt đầu tải.
+Bước 2. Đọc slms_reader_id và slms_token.
+Bước 3. Thiếu một trong hai:
+        chuyển sang login.html
+        dừng tải dữ liệu cá nhân
+Bước 4. Đủ cả hai:
+        trả mã độc giả
+        trang gọi API, kèm mã phiên
+
+Hai lớp bảo vệ
+  Giao diện: thiếu phiên thì không ở lại trang cá nhân.
+  Máy chủ: API thống kê, thông báo, hàng chờ, sửa hồ sơ, đổi mật khẩu,
+           tạo thanh toán đều kiểm tra phiên và vai trò.
+           Thiếu phiên hoặc sai vai trò thì từ chối.
+
+Trang chủ và danh mục vẫn mở được khi chưa đăng nhập,
+nhưng không hiện số liệu cá nhân.
+
+
+--------------------------------------------------------------------------------
+6. LUỒNG TRANG CHỦ
+--------------------------------------------------------------------------------
+
+Màn hình: client/index.html
+
+Bước 1. Vẽ menu đầu trang, thanh giỏ nổi, chân trang.
+Bước 2. Nếu đã có mã độc giả và mã phiên:
+  2.1. Lấy điều kiện mượn
+       GET /api/readers/eligibility?readerId=...
+       Trả về họ tên, mã, loại, trạng thái, hạn thẻ, nợ phạt,
+       số đang mượn, hạn mức cuốn, số ngày mượn, đủ điều kiện hay không.
+  2.2. Lấy thống kê cá nhân
+       GET /api/client/stats
+       Máy chủ lấy mã độc giả từ phiên, không lấy từ tham số trên địa chỉ.
+       Trả về: tổng phiếu, đang mượn, quá hạn, đã trả,
+       đơn đặt trước đang chờ, số hóa đơn chưa trả, tổng tiền chưa trả.
+  2.3. Lấy hóa đơn phạt chưa trả
+       GET /api/fines?readerId=...
+       Cộng số tiền để hiện nợ trên thanh thông tin.
+  2.4. Lấy phiếu mượn
+       GET /api/loans?readerId=...
+       Lọc phiếu đang mượn, sắp theo hạn trả, lấy hạn gần nhất.
+  2.5. Hiện thanh thông tin:
+       tên, mã
+       đang mượn / hạn mức
+       nợ phạt; lớn hơn 0 thì tô đỏ
+       số đơn đặt trước đang chờ
+       hạn trả gần nhất:
+         quá hạn → “Quá hạn N ngày”
+         còn từ 3 ngày trở xuống → “Còn N ngày (Sắp hạn)”
+         còn hơn 3 ngày → “Còn N ngày”
+
+Bước 3. Lấy danh sách sách GET /api/books.
+        Lấy tối đa 10 cuốn đầu, hỏi số bản sẵn sàng của từng ISBN.
+        Hiện 5 cuốn ở khối sách mới, 5 cuốn ở khối sách phổ biến.
+        Mỗi thẻ có: tên, tác giả, còn bao nhiêu bản, nút chi tiết.
+        Còn bản: nút thêm giỏ.
+        Hết bản: nút đặt trước.
+
+Bước 4. Ô tìm nhanh
+        Nhập từ khóa, có thể chọn loại tài liệu.
+        Chuyển sang catalog.html kèm từ khóa.
+        Từ khóa gợi ý cũng chuyển sang danh mục.
+        Phần tìm kiếm thuộc C2; C1 chỉ cần biết trang chủ dẫn sang đó.
+
+Nhánh
+  Chưa đăng nhập: bỏ qua thanh thông tin cá nhân, vẫn hiện sách.
+  Lỗi tải thống kê: bỏ qua, không làm hỏng cả trang.
+  Không có sách: hiện “Không có sách nào trong thư viện.”
+
+Dữ liệu đọc
+  READERS, LOANS, FINES, RESERVATIONS, BOOKS, BOOK_COPIES
+
+
+--------------------------------------------------------------------------------
+7. LUỒNG HỒ SƠ CÁ NHÂN
+--------------------------------------------------------------------------------
+
+Màn hình: client/profile.html
+
+----- 7.1. Mở hồ sơ -----
+
+Bước 1. Vẽ menu, thanh giỏ, chân trang.
+Bước 2. Gọi requireLogin. Chưa đăng nhập thì về login.html.
+Bước 3. Lấy song song:
+        GET /api/readers/eligibility?readerId=...
+        GET /api/client/notifications
+        Thông báo bắt buộc vai trò độc giả và lấy theo mã trong phiên.
+Bước 4. Hiện thẻ thư viện:
+        họ tên, mã, hạn thẻ, loại độc giả, chữ cái đầu của tên.
+        Nếu loại là STUDENT thì ghi “Sinh viên Đại học chính quy”.
+Bước 5. Vẽ mã vạch CODE128 theo mã độc giả.
+Bước 6. Điền form:
+        họ tên, mã độc giả (ô mã không cho sửa), email, điện thoại.
+Bước 7. Hiện hạn mức:
+        số cuốn tối đa / lượt
+        số ngày mượn
+        số đang mượn
+        nợ phạt trên hồ sơ (balanceFine)
+Bước 8. Hiện thông báo. Không có thì ghi “Không có thông báo mới nào.”
+
+Các loại thông báo máy chủ tạo
+  Phiếu đang mượn đã quá hạn
+    tiêu đề “Sách quá hạn”, nhắc trả tại quầy
+  Phiếu đang mượn còn khoảng 3 ngày trở xuống
+    tiêu đề “Sắp đến hạn trả”
+  Đơn đặt trước đang chờ
+    tiêu đề “Đơn đặt trước đang chờ”, kèm vị trí hàng chờ
+  Đơn đã hoàn tất
+    tiêu đề “Sách đặt trước đã sẵn sàng”
+  Còn hóa đơn chưa trả
+    tiêu đề “Có khoản phạt chưa thanh toán”, kèm tổng nợ
+
+----- 7.2. Sửa hồ sơ -----
+
+Bước 1. Sửa họ tên, email, điện thoại. Bấm “Lưu thông tin”.
+Bước 2. Gửi PUT /api/auth/profile với fullName, email, phone.
+Bước 3. Máy chủ yêu cầu phiên vai trò READER.
+        Không đủ quyền thì từ chối, không sửa.
+Bước 4. Lấy độc giả theo mã trong phiên, tức là chỉ sửa hồ sơ của chính mình.
+Bước 5. Họ tên chỉ được ghi đè khi không để trống.
+        Email và điện thoại được cập nhật theo giá trị gửi lên.
+Bước 6. Ghi bảng READERS.
+Bước 7. Báo thành công, tải lại hồ sơ.
+
+Nhánh lỗi
+  Không tìm thấy độc giả hoặc lỗi lưu: hiện thông báo lỗi, dữ liệu cũ giữ nguyên.
+
+----- 7.3. Đổi mật khẩu -----
+
+Bước 1. Nhập mật khẩu cũ và mật khẩu mới.
+Bước 2. Giao diện kiểm tra mật khẩu mới dưới 6 ký tự:
+        cảnh báo, không gửi lên máy chủ.
+Bước 3. Gửi POST /api/auth/password với oldPassword, newPassword.
+Bước 4. Máy chủ yêu cầu phiên vai trò READER.
+Bước 5. Đối chiếu mật khẩu cũ.
+        Sai → “Mật khẩu cũ không đúng”, không đổi.
+Bước 6. Mật khẩu mới dưới 6 ký tự:
+        “Mật khẩu mới tối thiểu 6 ký tự”
+Bước 7. Băm mật khẩu mới, cập nhật password_hash của đúng độc giả đó.
+Bước 8. Báo thành công, xóa nội dung form đổi mật khẩu.
+
+Lần đăng nhập sau phải dùng mật khẩu mới.
+
+
+--------------------------------------------------------------------------------
+8. LUỒNG ĐĂNG XUẤT
+--------------------------------------------------------------------------------
+
+Bước 1. Độc giả mở menu tài khoản, bấm đăng xuất.
+Bước 2. Gửi POST /api/auth/logout kèm mã phiên.
+Bước 3. Máy chủ xóa phiên khỏi SessionStore.
+        Nếu lời gọi này lỗi, giao diện vẫn tiếp tục đăng xuất phía trình duyệt.
+Bước 4. Xóa mã phiên, mã độc giả, tên, vai trò khỏi sessionStorage.
+Bước 5. Chuyển về login.html.
+
+Sau đăng xuất
+  Mở profile.html, loans.html, reservations.html, fines.html, borrow-cart.html
+  sẽ bị đẩy về trang đăng nhập vì không còn mã phiên.
+
+
+--------------------------------------------------------------------------------
+9. LUỒNG MENU DÙNG CHUNG
+--------------------------------------------------------------------------------
+
+Hàm renderClientHeader vẽ menu:
+  Trang chủ, Tra cứu, Sách mới, Phiếu mượn, Đặt trước,
+  Tiền phạt, Quy định, Hồ sơ thẻ
+
+Đã đăng nhập
+  Hiện tên, mã thẻ, menu thả xuống.
+  Menu thả xuống có: hồ sơ, phiếu mượn, đặt trước, tiền phạt, đăng xuất.
+
+Chưa đăng nhập
+  Hiện nút Đăng nhập và Đăng ký.
+
+C1 chịu trách nhiệm phần phiên và menu.
+Các mục phiếu, đặt trước, phạt thuộc C3; tra cứu thuộc C2.
+
+
+--------------------------------------------------------------------------------
+10. LUỒNG TỔNG HỢP ĐỂ KỂ KHI BẢO VỆ
+--------------------------------------------------------------------------------
+
+  Mở trang đăng nhập
+      → nếu đã có phiên thì vào trang chủ
+      → nhập mã thẻ và mật khẩu
+      → máy chủ tìm độc giả, đối chiếu mật khẩu đã băm
+      → tạo phiên 12 giờ
+      → trình duyệt lưu mã phiên
+      → vào trang chủ, hiện số liệu cá nhân
+
+  Chưa có thẻ
+      → đăng ký
+      → máy chủ cấp mã, lưu mật khẩu đã băm
+      → báo mã thẻ
+      → đăng nhập bằng mã đó
+
+  Vào hồ sơ
+      → kiểm tra đăng nhập
+      → xem thẻ, mã vạch, hạn mức, nợ, thông báo
+      → sửa họ tên / email / điện thoại
+      → hoặc đổi mật khẩu sau khi kiểm tra mật khẩu cũ
+
+  Mở trang cá nhân khi chưa đăng nhập
+      → bị đẩy về trang đăng nhập
+
+  Đăng xuất
+      → hủy phiên trên máy chủ
+      → xóa phiên trên trình duyệt
+      → về trang đăng nhập
+
+Bàn giao
+  C1 tạo phiên. C2 và C3 chỉ chạy đúng khi phiên này còn hiệu lực.
+
+
+--------------------------------------------------------------------------------
+11. DỮ LIỆU ĐỌC VÀ GHI
+--------------------------------------------------------------------------------
+
+Đăng ký     ghi READERS
+Đăng nhập   đọc READERS, ghi phiên trên máy chủ
+Trang chủ   đọc READERS, LOANS, FINES, RESERVATIONS, BOOKS, BOOK_COPIES
+Hồ sơ       đọc READERS, LOANS, RESERVATIONS, FINES
+Sửa hồ sơ   ghi full_name, email, phone trên READERS
+Đổi mật khẩu ghi password_hash trên READERS
+Đăng xuất   xóa phiên trên máy chủ và trên trình duyệt
+
+
+--------------------------------------------------------------------------------
+12. QUY TẮC CẦN NHỚ
+--------------------------------------------------------------------------------
+
+  Mật khẩu lưu dạng băm SHA-256 có muối, không lưu chữ thường.
+  Đăng nhập độc giả dùng mã thẻ. Đăng nhập cán bộ dùng tên đăng nhập.
+  Phiên hết hạn, đóng tab, hoặc đăng xuất thì phải đăng nhập lại.
+  Hồ sơ chỉ sửa được của chính người đang đăng nhập.
+  Thẻ hết hạn, bị khóa, hoặc nợ phạt trên 50.000 đồng thì không đủ điều kiện mượn.
+  Điều kiện mượn được kiểm tra thật khi lập phiếu, thuộc luồng C2.
+  Nợ phạt trên hồ sơ lấy từ balance_fine của bảng độc giả.
+
+
+--------------------------------------------------------------------------------
+13. KỊCH BẢN DEMO BẢO VỆ, KHOẢNG 2 ĐẾN 3 PHÚT
+--------------------------------------------------------------------------------
+
+  1. Mở /client/login.html
+  2. Giữ RD001, đổi mật khẩu thành sai, bấm đăng nhập → chỉ báo lỗi
+  3. Nhập RD001 / 123456 → vào trang chủ
+  4. Chỉ thanh thông tin: đang mượn, nợ phạt, đặt trước, hạn trả gần nhất
+  5. Vào hồ sơ: chỉ thẻ, mã vạch, hạn mức, thông báo
+  6. Giải thích sửa hồ sơ và đổi mật khẩu
+  7. Đăng xuất
+  8. Mở lại profile.html → bị đẩy về đăng nhập
+  9. Nếu còn thời gian: đăng ký một thẻ mới, đọc mã được cấp, rồi đăng nhập
+
+
+--------------------------------------------------------------------------------
+14. CÂU HỎI BẢO VỆ VÀ CÂU TRẢ LỜI MẪU
+--------------------------------------------------------------------------------
+
+Hỏi: Phần của em làm gì?
+Đáp: Em làm phần vào hệ thống của độc giả: đăng ký, đăng nhập, trang chủ,
+     hồ sơ, đổi mật khẩu và đăng xuất. Các trang cá nhân cần đăng nhập trước.
+
+Hỏi: Đăng nhập thành công thì hệ thống làm gì?
+Đáp: Máy chủ kiểm tra mã thẻ và mật khẩu, tạo phiên khoảng 12 giờ.
+     Trình duyệt lưu mã phiên, mã độc giả, tên và vai trò, rồi vào trang chủ.
+     Các lần gọi sau gửi kèm mã phiên.
+
+Hỏi: Vì sao mật khẩu không lưu trực tiếp?
+Đáp: Mật khẩu được băm SHA-256 kèm muối ngẫu nhiên. Khi đăng nhập,
+     hệ thống băm mật khẩu vừa nhập và so với bản đã lưu.
+
+Hỏi: Làm sao biết người dùng đã đăng nhập?
+Đáp: Giao diện kiểm tra mã phiên và mã độc giả trong sessionStorage.
+     Máy chủ kiểm tra mã phiên còn hiệu lực và đúng vai trò.
+
+Hỏi: Đăng ký tạo những gì?
+Đáp: Một độc giả mới trong bảng READERS: mã tự sinh, họ tên, loại,
+     hạn thẻ 2 năm, nợ bằng 0, trạng thái ACTIVE, email, điện thoại,
+     mật khẩu đã băm.
+
+Hỏi: Trang chủ lấy dữ liệu từ đâu?
+Đáp: Điều kiện mượn từ hồ sơ độc giả, thống kê từ phiếu mượn, đặt trước
+     và hóa đơn phạt, hạn trả gần nhất từ phiếu đang mượn, sách từ danh mục.
+
+Hỏi: Thông báo trên hồ sơ gồm những gì?
+Đáp: Sách quá hạn, sách sắp đến hạn, đơn đặt trước đang chờ hoặc đã sẵn sàng,
+     và khoản phạt chưa thanh toán.
+
+Hỏi: Đăng xuất xử lý thế nào?
+Đáp: Báo máy chủ xóa phiên, xóa dữ liệu phiên trên trình duyệt, về trang đăng nhập.
+
+Hỏi: Độc giả có vào cổng quản trị bằng tài khoản này được không?
+Đáp: Không cùng cổng. Cổng độc giả đăng nhập bằng mã thẻ và vai trò READER.
+     Cổng quản trị dùng tài khoản cán bộ.
+
+
+--------------------------------------------------------------------------------
+15. LỖI THƯỜNG GẶP KHI DEMO
+--------------------------------------------------------------------------------
+
+  Mở hồ sơ khi chưa đăng nhập → bị đẩy về login, đây là đúng
+  Sai mật khẩu → hiện lỗi, không vào trang chủ
+  Mật khẩu mới dưới 6 ký tự → bị chặn
+  Đóng tab rồi mở lại → mất phiên, phải đăng nhập lại
+  Tài khoản chưa có mật khẩu → báo liên hệ thủ thư
+
+
+================================================================================
+Hết tài liệu C1.
+Hai file còn lại:
+  TAI_LIEU_CLIENT_C2_TIM_SACH_GIO_MUON.txt
+  TAI_LIEU_CLIENT_C3_PHIEU_DAT_TRUOC_PHAT.txt
+================================================================================

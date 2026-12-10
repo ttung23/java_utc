@@ -1,0 +1,249 @@
+================================================================================
+  PHAN CONG HE THONG SLMS (baitaplon) - 6 NGUOI CHIA DEU
+  3 Client (Doc gia)  |  3 Admin (Thu thu / Quan tri)
+================================================================================
+
+Nguyen tac chia deu:
+- Moi nguoi: ~1 nhom man hinh + backend tuong ung
+- Client / Admin deu 3 nguoi
+- Khong de 1 nguoi om ca module nang (VNPay / Loan / Dashboard) ma thieu UI
+
+--------------------------------------------------------------------------------
+1) BANG TONG QUAN (CHIA DEU)
+--------------------------------------------------------------------------------
+
+[CLIENT]
+  C1 | Auth + Profile + Trang chu client
+  C2 | Catalog + Gio muon + Noi quy client
+  C3 | Phieu muon/dat truoc client + Phat VNPay
+
+[ADMIN]
+  A1 | Sach + Danh muc + Ke + Doc gia
+  A2 | Muon-tra quay + Scanner + Dat truoc admin
+  A3 | Dashboard + Thu phat quay + Staff login + Rules admin
+
+--------------------------------------------------------------------------------
+2) CHI TIET TUNG NGUOI
+--------------------------------------------------------------------------------
+
+===== C1 - CLIENT: DANG NHAP / HO SO / TRANG CHU =====
+UI:
+  - client/login.html
+  - client/register.html
+  - client/profile.html
+  - client/index.html
+  - client/js/client.js (phan auth, header, footer)
+
+Backend:
+  - AuthHandler, AuthService
+  - SessionStore, PasswordUtil
+  - Reader (cac field dang nhap)
+
+API:
+  - /api/auth/*
+
+Hoan thanh khi:
+  - Dang ky / dang nhap / dang xuat OK
+  - Vao duoc trang chu client
+  - Sua profile OK
+  - Chua login thi bi chan dung
+
+-----
+
+===== C2 - CLIENT: CATALOG + GIO MUON =====
+UI:
+  - client/catalog.html
+  - client/cart.html
+  - client/borrow-cart.html
+  - client/rules.html
+
+Backend:
+  - ClientPortalHandler (catalog / cart)
+  - BookService / BookRepository (tim kiem, GET)
+
+API:
+  - /api/client/*
+  - GET /api/books
+
+Hoan thanh khi:
+  - Tim sach, xem chi tiet
+  - Them gio / gui yeu cau muon
+  - Trang noi quy client day du
+
+-----
+
+===== C3 - CLIENT: PHIEU MUON / DAT TRUOC + VNPAY =====
+UI:
+  - client/loans.html
+  - client/reservations.html
+  - client/fines.html
+  - client/payment-result.html
+  - client/vnpay-sandbox.html
+
+Backend:
+  - VnPayHandler
+  - payment/* (VnPayConfig, VnPayService, VnPayUtil)
+  - FineService.payFine (nhanh online)
+  - Doc loans / reservations theo readerId
+
+API:
+  - /api/vnpay/*
+  - GET /api/fines?readerId=
+  - GET /api/loans?readerId=
+  - GET /api/reservations (phía client)
+
+Hoan thanh khi:
+  - Xem phieu muon / dat truoc cua minh
+  - No phat hien dung
+  - Thanh toan VNPay 1 khoan / tat ca -> trang ket qua Paid
+
+-----
+
+===== A1 - ADMIN: KHO SACH + DOC GIA =====
+UI:
+  - books.html
+  - categories.html
+  - shelves.html
+  - readers.html
+
+Backend:
+  - BookHandler, BookService, BookRepository, BookCopyRepository
+  - CategoryHandler / CategoryService / CategoryRepository
+  - ShelfHandler / ShelfService / ShelfRepository
+  - ReaderHandler / ReaderService / ReaderRepository
+
+API:
+  - /api/books
+  - /api/categories
+  - /api/shelves
+  - /api/readers
+
+Hoan thanh khi:
+  - CRUD sach + ban sao
+  - CRUD danh muc / ke
+  - CRUD doc gia
+  - Gan ke / category cho sach
+
+-----
+
+===== A2 - ADMIN: MUON TRA QUAY + SCANNER =====
+UI:
+  - loans.html
+  - scanner.html
+  - reservations.html (admin)
+  - barcode-samples.html
+
+Backend:
+  - LoanHandler, LoanService, LoanRepository
+  - ScannerHandler
+  - ReservationHandler, ReservationService, ReservationRepository
+
+API:
+  - /api/loans (borrow / return / renew)
+  - /api/scanner
+  - /api/reservations
+
+Hoan thanh khi:
+  - UC21: lap phieu muon bang barcode
+  - UC22: tra dung han / tre / hong / mat
+  - Quet barcode / scanner OK
+  - Xu ly dat truoc admin OK
+
+-----
+
+===== A3 - ADMIN: DASHBOARD + PHAT QUAY + VAN HANH =====
+UI:
+  - dashboard.html
+  - fines.html (thu tien mat tai quay)
+  - rules.html (admin)
+  - staff-login.html
+  - index.html (admin)
+  - js/app.js (sidebar menu)
+
+Backend:
+  - StatisticsHandler / thong ke
+  - FineHandler (POST /api/fines/pay tien mat)
+  - Auth staff (librarian / admin)
+
+API:
+  - /api/statistics
+  - /api/statistics/chart
+  - POST /api/fines/pay
+  - /api/auth/login (mode staff)
+
+Hoan thanh khi:
+  - Staff login vao admin
+  - Dashboard co so lieu / bieu do
+  - Thu phat tai quay OK
+  - Trang quy dinh admin OK
+
+--------------------------------------------------------------------------------
+3) VIEC CHUNG (CHIA DEU, KHONG DON 1 NGUOI)
+--------------------------------------------------------------------------------
+
+- database/schema.sql
+    A1: BOOKS, BOOK_COPIES, CATEGORIES, SHELVES, READERS
+    A2: LOANS, RESERVATIONS
+    C3: FINES + seed test VNPay
+
+- App.java (dang ky route): moi nguoi tu them context module minh
+  A3 rà soát cuoi
+
+- HUONG_DAN_CHAY.md: moi nguoi viet muc minh, C1 tong hop login/chay
+
+- Review PR:
+  Client review cheo trong nhom Client
+  Admin review cheo trong nhom Admin
+
+--------------------------------------------------------------------------------
+4) KHONG DUOC SUA LUNG TUNG (TRÁNH CONFLICT)
+--------------------------------------------------------------------------------
+
+C1 chi sua: client login/register/profile/index + Auth*
+C2 chi sua: client catalog/cart/borrow-cart/rules + ClientPortal*
+C3 chi sua: client loans/reservations/fines/payment* + payment/* + VnPay*
+A1 chi sua: books/categories/shelves/readers + Book/Category/Shelf/Reader*
+A2 chi sua: loans/scanner/reservations/barcode + Loan/Scanner/Reservation*
+A3 chi sua: dashboard/fines/rules/staff-login/app.js + Statistics/Fine pay
+
+Muon sua file nguoi khac: nhan tin xin + review chung.
+
+--------------------------------------------------------------------------------
+5) CHECKLIST HOAN THANH (MOI NGUOI 1 DONG - DEU NHAU)
+--------------------------------------------------------------------------------
+
+[ ] C1  Login/register/profile/index
+[ ] C2  Catalog + gio muon + rules client
+[ ] C3  Loans/reservations client + VNPay
+[ ] A1  CRUD sach/danh muc/ke/doc gia
+[ ] A2  Muon-tra + scanner + dat truoc admin
+[ ] A3  Dashboard + thu phat quay + staff login + rules
+
+--------------------------------------------------------------------------------
+6) THU TU DEMO BAO VE (MOI NGUOI ~2-3 PHUT - DEU NHAU)
+--------------------------------------------------------------------------------
+
+1. A3  Staff login + Dashboard
+2. A1  Them sach / doc gia
+3. A2  Muon sach + tra qua han (tao phat)
+4. C1  Login doc gia RD001
+5. C2  Tim sach + gio muon
+6. C3  No phat VNPay -> thanh cong
+
+--------------------------------------------------------------------------------
+7) DIEN TEN THANH VIEN
+--------------------------------------------------------------------------------
+
+Ma | Ho ten              | MSSV       | Module
+---+---------------------+------------+------------------------------
+C1 |                     |            | Auth + Profile + Home
+C2 |                     |            | Catalog + Cart
+C3 |                     |            | Loans/Reservations + VNPay
+A1 |                     |            | Books + Categories + Shelves + Readers
+A2 |                     |            | Loans + Scanner + Reservations
+A3 |                     |            | Dashboard + Fines + Staff + Rules
+NT |                     |            | Nhom truong (merge PR, chot demo)
+
+================================================================================
+Het file.
+================================================================================

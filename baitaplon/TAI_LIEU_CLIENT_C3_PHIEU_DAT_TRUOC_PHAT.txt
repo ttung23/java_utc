@@ -1,0 +1,547 @@
+================================================================================
+  TÀI LIỆU PHẦN C3 — CỔNG ĐỘC GIẢ
+  PHIẾU MƯỢN, ĐẶT TRƯỚC, NỢ PHẠT VÀ THANH TOÁN
+  Người phụ trách: C3
+================================================================================
+
+Phần này gồm: xem phiếu mượn của chính mình, gia hạn, theo dõi và hủy đặt trước,
+xem nợ phạt, nộp phạt trực tuyến, xem kết quả thanh toán.
+
+Điều kiện trước: đăng nhập do phần C1 tạo.
+Phiếu có thể phát sinh từ giỏ mượn phần C2, hoặc từ quầy thủ thư.
+Tạo đơn đặt trước bắt đầu từ nút trên danh mục phần C2;
+C3 chịu trách nhiệm theo dõi, xem hàng chờ và hủy đơn.
+Tài khoản demo: RD001 / 123456
+
+
+--------------------------------------------------------------------------------
+1. PHẠM VI FILE VÀ TRÁCH NHIỆM
+--------------------------------------------------------------------------------
+
+Giao diện
+  client/loans.html            Phiếu mượn của tôi, lọc trạng thái, gia hạn
+  client/reservations.html     Đơn đặt trước, hàng chờ, hủy đơn
+  client/fines.html            Khoản phạt chưa trả, nộp một khoản hoặc nộp tất cả
+  client/payment-result.html   Kết quả sau thanh toán
+  client/vnpay-sandbox.html    Cổng giả lập, chỉ dùng khi chạy chế độ local
+
+Máy chủ
+  LoanHandler / LoanService              Lấy phiếu theo độc giả, gia hạn
+  ReservationHandler / ReservationService
+                                         Lấy đơn theo độc giả, hủy đơn đang chờ
+  ClientPortalHandler / ReaderPortalService
+                                         Vị trí hàng chờ của một đơn
+  FineHandler / FineService              Lấy phạt chưa trả, đánh dấu đã trả, giảm nợ
+  VnPayHandler / VnPayService            Tạo yêu cầu thanh toán, nhận kết quả, kiểm tra chữ ký
+
+Bảng dữ liệu
+  LOANS          phiếu mượn, hạn trả, trạng thái, số lần gia hạn
+  RESERVATIONS   đơn đặt trước, trạng thái, hạn giữ chỗ
+  FINES          hóa đơn phạt, lý do, số tiền, chưa trả / đã trả
+  READERS        tổng nợ phạt balance_fine
+  BOOK_COPIES    trạng thái bản sao, kể cả đang giữ chỗ
+  BOOKS          tên sách khi hiển thị
+
+
+--------------------------------------------------------------------------------
+2. LUỒNG XEM PHIẾU MƯỢN CỦA TÔI
+--------------------------------------------------------------------------------
+
+Màn hình: client/loans.html
+
+Bước 1. Vẽ menu, thanh giỏ, chân trang.
+Bước 2. Gọi requireLogin. Chưa đăng nhập thì về login.html.
+Bước 3. Lấy song song:
+        GET /api/loans?readerId=...
+        GET /api/books
+        GET /api/books/copies
+Bước 4. Ghép tên sách, tác giả, vị trí kệ từ bản sao và đầu sách.
+        Nếu không ghép được thì hiện tên mặc định.
+Bước 5. Tính các ô số liệu:
+        đang mượn: trạng thái BORROWED
+        đã trả: trạng thái RETURNED
+        quá hạn: đang BORROWED và hạn trả đã qua
+        tổng số lượt: toàn bộ phiếu của độc giả
+Bước 6. Lọc theo tab:
+        tất cả
+        đang mượn: BORROWED và chưa quá hạn
+        quá hạn: BORROWED và đã quá hạn
+        đã trả: RETURNED
+Bước 7. Mỗi phiếu hiện:
+        mã phiếu, ngày mượn, hạn trả
+        tên sách, tác giả, mã bản sao, vị trí
+        số lần đã gia hạn nếu lớn hơn 0
+        nhãn hạn:
+          đã trả
+          quá hạn, kèm số ngày trễ và mức 5.000 đồng/ngày
+          còn từ 3 ngày trở xuống: sắp đến hạn
+          còn hơn 3 ngày: còn hạn
+        nhãn trạng thái: đang mượn hoặc đã hoàn tất
+Bước 8. Không có phiếu trong tab đang xem:
+        hiện thông báo trống, mời sang danh mục.
+
+Nút làm mới tải lại danh sách.
+Nút “Mượn thêm sách” sang catalog.html.
+
+Ghi chú
+  Trang lấy phiếu theo mã độc giả đang đăng nhập trên giao diện.
+  Khi gia hạn, máy chủ lấy mã độc giả từ phiên và từ chối nếu phiếu không thuộc người đó.
+
+
+--------------------------------------------------------------------------------
+3. LUỒNG GIA HẠN PHIẾU MƯỢN
+--------------------------------------------------------------------------------
+
+Nút gia hạn chỉ hiện khi đủ cả ba điều kiện trên giao diện:
+  phiếu đang BORROWED
+  chưa quá hạn
+  số lần gia hạn còn dưới 2
+
+Nếu đã gia hạn đủ 2 lần: hiện “Đã hết lượt gia hạn (2/2)”.
+Nếu quá hạn: không cho gia hạn, hiện nút sang trang phạt.
+
+Bước 1. Bấm gia hạn.
+Bước 2. Hộp xác nhận hỏi gia hạn phiếu đó, lần thứ mấy trên 2.
+        Giao diện ghi thêm 14 ngày.
+Bước 3. Nếu đồng ý, gửi POST /api/loans/renew với loanId.
+Bước 4. Nếu người gọi là độc giả, máy chủ lấy mã độc giả từ phiên.
+Bước 5. LoanService.renewLoan kiểm tra:
+        mã phiếu không được trống
+        phiếu phải tồn tại
+        phiếu phải thuộc đúng độc giả
+        trạng thái phải là BORROWED
+        chưa quá hạn; quá hạn thì phải trả tại quầy
+        chưa gia hạn đủ 2 lần
+        thẻ không bị BLOCKED
+        thẻ không hết hạn
+        nợ phạt không lớn hơn 50.000 đồng
+        đầu sách không đang có đơn đặt trước Pending
+Bước 6. Nếu đủ điều kiện, cộng thêm hạn trả:
+        sinh viên thêm 7 ngày
+        giảng viên thêm 14 ngày
+        số lần gia hạn tăng thêm 1
+Bước 7. Báo thành công, hiện hạn trả mới, tải lại danh sách.
+
+Nhánh từ chối
+  Phiếu không thuộc độc giả này
+  Phiếu không còn đang mượn
+  Đã quá hạn
+  Đã gia hạn 2 lần
+  Thẻ khóa hoặc hết hạn
+  Nợ phạt trên 50.000 đồng
+  Có người đang đặt trước đầu sách đó
+
+Điểm cần nói đúng khi bảo vệ
+  Nút trên giao diện ghi “Gia hạn (+14 ngày)”.
+  Số ngày thật do máy chủ cộng: sinh viên 7 ngày, giảng viên 14 ngày.
+  Tài khoản demo RD001 là sinh viên, nên hạn trả tăng thêm 7 ngày.
+
+
+--------------------------------------------------------------------------------
+4. LUỒNG XEM ĐƠN ĐẶT TRƯỚC
+--------------------------------------------------------------------------------
+
+Màn hình: client/reservations.html
+
+Bước 1. Gọi requireLogin. Chưa đăng nhập thì về login.html.
+Bước 2. Trước khi trả danh sách, máy chủ xử lý các đơn đã hết hạn giữ chỗ.
+Bước 3. Lấy đơn của độc giả:
+        GET /api/reservations?readerId=...
+        GET /api/books để lấy tên và tác giả
+Bước 4. Đếm theo trạng thái:
+        đang chờ: Pending
+        sẵn sàng nhận: giao diện tìm trạng thái ready hoặc available
+        đã kết thúc: Cancelled, Fulfilled, Expired
+        tổng số đơn
+Bước 5. Chưa có đơn:
+        báo trống, giải thích đặt trước khi hết bản sao, mời sang danh mục.
+Bước 6. Với đơn Pending, hỏi vị trí hàng chờ:
+        GET /api/client/queue/<mã đơn>
+        Máy chủ chỉ cho xem đơn của chính độc giả trong phiên.
+        Trả về vị trí và tổng số người đang chờ cùng ISBN.
+        Nếu không lấy được hàng chờ: hiện “Đang trong hàng chờ xếp sách”.
+Bước 7. Hiện từng đơn:
+        mã đơn, ngày đặt, hạn nhận hoặc hạn hết
+        tên sách, ISBN, tác giả
+        trạng thái: đang xếp hàng, hoặc đã kết thúc
+        vị trí hàng chờ nếu đang chờ
+Bước 8. Thao tác:
+        Pending: nút hủy đơn
+        trạng thái kết thúc: chỉ xem, ghi “Đã kết thúc”
+        đơn sẵn sàng nhận trên giao diện có nút sang giỏ mượn
+
+Trạng thái thật trong hệ thống
+  Pending     đang chờ
+  Fulfilled   đã nhận sách
+  Expired     hết hạn giữ chỗ
+  Cancelled   đã hủy
+
+Khi bản sao được giữ cho người đặt, đơn vẫn là Pending,
+nhưng hạn giữ chỗ được tính lại 3 ngày.
+Giao diện hiện hạn đó ở dòng “Hạn nhận / Hết hạn”.
+
+
+--------------------------------------------------------------------------------
+5. LUỒNG HỦY ĐƠN ĐẶT TRƯỚC
+--------------------------------------------------------------------------------
+
+Bước 1. Bấm hủy trên đơn đang Pending.
+Bước 2. Xác nhận hủy mã đơn đó.
+Bước 3. Gửi POST /api/reservations/cancel với reservationId.
+Bước 4. Máy chủ xử lý đơn hết hạn trước, rồi tìm đơn theo mã.
+Bước 5. Chỉ hủy được đơn đang Pending.
+        Đơn đã nhận, đã hủy hoặc hết hạn thì bị từ chối.
+Bước 6. Đổi trạng thái thành Cancelled.
+Bước 7. Nếu đơn này đang được giữ một bản sao:
+        còn người chờ phía sau thì chuyển lượt giữ chỗ cho người tiếp theo,
+        tính lại hạn 3 ngày;
+        không còn người chờ thì bản sao về Available.
+Bước 8. Báo đã hủy, tải lại danh sách.
+
+Nhánh lỗi
+  Không tìm thấy đơn, hoặc đơn không còn Pending: báo không hủy được.
+
+
+--------------------------------------------------------------------------------
+6. LUỒNG NGHIỆP VỤ ĐẶT TRƯỚC TỪ ĐẦU ĐẾN CUỐI
+--------------------------------------------------------------------------------
+
+Bước 1. Trên danh mục, sách hết bản sẵn sàng thì hiện nút đặt trước.
+Bước 2. Độc giả đã đăng nhập gửi yêu cầu đặt trước.
+Bước 3. Máy chủ chỉ tạo đơn khi:
+        thẻ ACTIVE, còn hạn, nợ không quá 50.000 đồng
+        đầu sách tồn tại
+        số bản sẵn sàng bằng 0
+Bước 4. Tạo đơn Pending, gắn độc giả và ISBN.
+Bước 5. Các đơn cùng ISBN xếp hàng theo thứ tự đặt.
+Bước 6. Khi thủ thư nhận trả sách bình thường:
+        nếu còn đơn Pending chưa được giữ chỗ
+        thì bản sao chuyển sang Reserved
+        và hạn của người được giữ chỗ được đặt lại thành hiện tại + 3 ngày.
+Bước 7. Người được giữ chỗ đến nhận:
+        mượn bản sao đang Reserved đúng lượt của mình
+        đơn chuyển Fulfilled
+        bản sao chuyển Loaned
+Bước 8. Quá 3 ngày không lấy:
+        đơn chuyển Expired
+        bản sao chuyển cho người tiếp theo trong hàng, hạn mới 3 ngày
+        hoặc về Available nếu không còn người chờ.
+Bước 9. Người đặt có thể hủy khi đơn còn Pending.
+
+C3 cần thuộc luồng này vì trang đặt trước chỉ là phần theo dõi.
+Việc trả sách và giữ chỗ xảy ra khi xử lý trả sách, thuộc phần quản trị,
+nhưng kết quả hiện trên trang đặt trước của độc giả.
+
+
+--------------------------------------------------------------------------------
+7. LUỒNG XEM KHOẢN PHẠT
+--------------------------------------------------------------------------------
+
+Màn hình: client/fines.html
+
+Bước 1. Gọi requireLogin. Chưa đăng nhập thì về login.html.
+Bước 2. Lấy hóa đơn của độc giả:
+        GET /api/fines?readerId=...
+        Khi có readerId, máy chủ chỉ trả hóa đơn chưa thanh toán của độc giả đó.
+Bước 3. Hiện số hóa đơn đang có trên danh sách.
+Bước 4. Lọc các khoản chưa trả, cộng tổng tiền.
+        Vì danh sách trả về đã là khoản chưa trả, tổng này là nợ hiện tại.
+Bước 5. Hiện tổng dư nợ:
+        còn nợ: tô đỏ, nhắc thanh toán sớm, hiện nút nộp tất cả qua VNPay
+        hết nợ: tô xanh, ẩn nút nộp tất cả
+Bước 6. Không có hóa đơn chưa trả:
+        hiện thông báo không có khoản phạt.
+Bước 7. Mỗi dòng hiện:
+        mã hóa đơn, mã phiếu mượn, lý do, số tiền, trạng thái
+        chưa trả: nút VNPay
+        đã trả: không còn nút nộp
+        Sau khi thanh toán thành công, hóa đơn đã trả không còn trong danh sách này.
+
+Nguồn phát sinh phạt, thường khi thủ thư nhận trả
+  Trả trễ: 5.000 đồng × số ngày trễ, tính trên phiếu đó
+  Sách hỏng: 100% đến 200% giá bản sao, mặc định 100% nếu mức gửi lên không hợp lệ
+  Sách mất: 150% giá bản sao
+  Khi tạo phạt: hóa đơn Unpaid, cộng số tiền vào balance_fine của độc giả
+
+Nợ đúng 50.000 đồng vẫn được mượn.
+Chỉ khi nợ lớn hơn 50.000 đồng thì bị chặn mượn mới và chặn gia hạn.
+
+
+--------------------------------------------------------------------------------
+8. LUỒNG NỘP MỘT KHOẢN PHẠT
+--------------------------------------------------------------------------------
+
+Bước 1. Bấm VNPay trên một hóa đơn chưa trả.
+Bước 2. Hộp xác nhận hiện mã hóa đơn và số tiền.
+        Hủy xác nhận thì dừng, không tạo giao dịch.
+Bước 3. Nếu đồng ý, gửi POST /api/vnpay/create-payment với fineIds gồm một mã.
+Bước 4. Máy chủ yêu cầu đã đăng nhập.
+        Nếu là độc giả, mã độc giả lấy từ phiên, không lấy từ dữ liệu gửi lên.
+Bước 5. VnPayService.createPayment kiểm tra:
+        có mã độc giả
+        có ít nhất một mã hóa đơn
+        hóa đơn tồn tại
+        hóa đơn chưa Paid
+        hóa đơn thuộc đúng độc giả, đối chiếu qua phiếu mượn
+        tổng tiền lớn hơn 0
+Bước 6. Tạo mã giao dịch, lưu tạm đơn đang chờ:
+        mã độc giả, danh sách mã phạt, tổng tiền.
+        Đơn chờ nằm trong bộ nhớ máy chủ, mất khi máy chủ khởi động lại.
+Bước 7. Tạo địa chỉ thanh toán:
+        số tiền gửi sang cổng = số tiền Việt Nam đồng × 100
+        hạn thanh toán 15 phút
+        đường dẫn nhận kết quả sau thanh toán
+Bước 8. Trả về paymentUrl. Trình duyệt chuyển sang địa chỉ đó.
+
+Chế độ sandbox, mặc định hiện tại
+  Chuyển sang cổng thử nghiệm VNPay.
+  Độc giả chọn ngân hàng, nhập thẻ thử, nhập OTP.
+
+Chế độ local
+  Chuyển sang client/vnpay-sandbox.html
+  Hiện mã giao dịch, nội dung, số tiền
+  Bấm thanh toán thành công hoặc hủy giao dịch
+  Trang gọi /api/vnpay/demo-complete rồi đi tiếp như kết quả trả về
+
+Bước 9. Sau khi thanh toán, cổng gọi lại GET /api/vnpay/return kèm kết quả và chữ ký.
+Bước 10. Máy chủ kiểm tra chữ ký.
+         Sai chữ ký: không đánh dấu đã trả, trạng thái invalid_signature.
+Bước 11. Tìm đơn đang chờ theo mã giao dịch.
+         Nếu còn đơn chờ, kiểm tra số tiền trả về khớp số tiền đã tạo.
+         Lệch tiền: không đánh dấu đã trả, trạng thái amount_mismatch.
+Bước 12. Giao dịch thành công khi mã phản hồi là 00
+         và trạng thái giao dịch là 00 hoặc để trống.
+Bước 13. Nếu thành công, với từng hóa đơn trong đơn chờ:
+         nếu chưa Paid thì gọi thanh toán hóa đơn
+         đánh dấu Paid, ghi ngày thanh toán
+         giảm balance_fine của độc giả, không để nợ xuống dưới 0
+         hóa đơn đã Paid từ trước thì bỏ qua, không trừ nợ lần nữa
+         xóa đơn chờ sau khi xử lý xong
+Bước 14. Chuyển sang client/payment-result.html kèm:
+         trạng thái, thành công hay không, mã giao dịch, số tiền, thông báo
+
+Nếu người dùng hủy hoặc thanh toán thất bại:
+  hóa đơn vẫn chưa trả
+  trang kết quả hiện thanh toán chưa hoàn tất
+
+Các mã lỗi thường gặp trên cổng
+  24  khách hủy giao dịch
+  11  hết hạn chờ thanh toán
+  13  sai OTP
+  51  không đủ số dư
+  09  thẻ chưa đăng ký thanh toán trực tuyến
+
+
+--------------------------------------------------------------------------------
+9. LUỒNG NỘP TẤT CẢ KHOẢN CHƯA TRẢ
+--------------------------------------------------------------------------------
+
+Bước 1. Nút “Nộp phạt qua VNPay” chỉ hiện khi tổng nợ lớn hơn 0.
+Bước 2. Lấy các hóa đơn chưa trả đang có trên trang.
+Bước 3. Nếu không còn khoản nào thì dừng.
+Bước 4. Xác nhận số khoản và tổng tiền.
+Bước 5. Gửi một yêu cầu với nhiều mã hóa đơn.
+Bước 6. Máy chủ kiểm tra từng hóa đơn như nộp một khoản, rồi cộng tổng tiền.
+Bước 7. Tạo một giao dịch chung cho cả danh sách.
+Bước 8. Các bước thanh toán giống nộp một khoản.
+Bước 9. Thành công thì từng hóa đơn trong danh sách được đánh dấu đã trả,
+        nợ giảm theo từng khoản.
+
+
+--------------------------------------------------------------------------------
+10. LUỒNG TRANG KẾT QUẢ THANH TOÁN
+--------------------------------------------------------------------------------
+
+Màn hình: client/payment-result.html
+Trang này không bắt buộc requireLogin, vì được mở sau khi cổng thanh toán gọi về.
+
+Bước 1. Đọc thông tin trên địa chỉ:
+        success, status, message, txnRef, amount
+Bước 2. Hiện mã giao dịch và số tiền.
+Bước 3. Nếu success bằng true hoặc status bằng success:
+        hiện thanh toán thành công
+        khoản phạt đã được ghi nhận trên hệ thống
+Bước 4. Nếu status bằng invalid_signature:
+        hiện giao dịch không hợp lệ
+        chữ ký xác thực không khớp
+Bước 5. Các trường hợp còn lại:
+        hiện thanh toán chưa hoàn tất
+        giao dịch bị hủy hoặc không thành công, có thể thử lại
+Bước 6. Có nút về trang khoản phạt hoặc về trang chủ.
+
+Về trang khoản phạt thì danh sách được tải lại.
+Khoản đã trả không còn trong danh sách chưa thanh toán.
+Tổng nợ giảm nếu thanh toán thành công.
+
+
+--------------------------------------------------------------------------------
+11. LUỒNG TỔNG HỢP NỘP PHẠT ĐỂ KỂ KHI BẢO VỆ
+--------------------------------------------------------------------------------
+
+  Vào trang khoản phạt
+      → xem tổng nợ và từng hóa đơn chưa trả
+      → chọn nộp một khoản hoặc nộp tất cả
+      → xác nhận số tiền
+      → máy chủ kiểm tra hóa đơn thuộc đúng độc giả và còn chưa trả
+      → tạo giao dịch, chuyển sang cổng thanh toán
+      → nhập thẻ thử và OTP, hoặc bấm thành công nếu đang chạy chế độ local
+      → cổng thanh toán gọi lại hệ thống
+      → kiểm tra chữ ký và số tiền
+      → đánh dấu đã thanh toán, giảm nợ
+      → hiện trang kết quả
+      → nếu nợ không còn lớn hơn 50.000 đồng thì được mượn lại
+
+Thẻ thử thành công trên cổng sandbox
+  Ngân hàng: NCB
+  Số thẻ: 9704198526191432198
+  Tên chủ thẻ: NGUYEN VAN A
+  Ngày phát hành: 07/15
+  OTP: 123456
+
+Lưu ý khi demo trên máy chủ thật
+  Đường dẫn nhận kết quả phải là địa chỉ công khai của hệ thống đang chạy.
+  Sai địa chỉ thì sau OTP dễ báo không tìm thấy trang, hóa đơn không được cập nhật.
+  Trên máy cá nhân, đường dẫn nhận kết quả dùng địa chỉ localhost.
+
+Thu tiền mặt tại quầy thuộc phần quản trị, không thuộc C3.
+Khác nhau:
+  trực tuyến do độc giả tự nộp
+  tại quầy do thủ thư xác nhận thu tiền
+
+
+--------------------------------------------------------------------------------
+12. LUỒNG TỔNG HỢP CỦA C3
+--------------------------------------------------------------------------------
+
+  Đăng nhập ở phần C1
+      → phiếu mượn của tôi: xem, lọc tab, gia hạn nếu đủ điều kiện
+      → đặt trước: xem đơn, xem vị trí hàng chờ, hủy đơn đang chờ
+      → khoản phạt: xem nợ chưa trả
+      → nộp một khoản hoặc nộp tất cả
+      → thanh toán
+      → trang kết quả
+      → hóa đơn đã trả biến mất khỏi danh sách chưa trả, nợ giảm
+
+
+--------------------------------------------------------------------------------
+13. DỮ LIỆU ĐỌC VÀ GHI
+--------------------------------------------------------------------------------
+
+Xem phiếu        đọc LOANS, BOOKS, BOOK_COPIES
+Gia hạn          ghi hạn trả và số lần gia hạn trên LOANS
+Xem đặt trước    đọc RESERVATIONS, BOOKS; đọc hàng chờ
+Hủy đặt trước    ghi RESERVATIONS thành Cancelled
+                 có thể ghi BOOK_COPIES về Available hoặc chuyển lượt giữ chỗ
+Xem phạt         đọc FINES chưa trả của độc giả
+Thanh toán xong  ghi FINES thành Paid, ghi ngày thanh toán
+                 ghi READERS giảm balance_fine
+
+
+--------------------------------------------------------------------------------
+14. QUY TẮC CẦN NHỚ
+--------------------------------------------------------------------------------
+
+  Chỉ xem và thanh toán dữ liệu của chính mình.
+  Gia hạn tối đa 2 lần. Quá hạn thì không gia hạn, phải trả tại quầy.
+  Sinh viên gia hạn thêm 7 ngày. Giảng viên gia hạn thêm 14 ngày.
+  Không gia hạn khi đầu sách đang có người đặt trước.
+  Đặt trước chỉ khi hết bản sẵn sàng. Giữ chỗ khoảng 3 ngày.
+  Chỉ hủy đơn đang chờ.
+  Phạt trễ hạn: 5.000 đồng / ngày.
+  Nợ lớn hơn 50.000 đồng: chặn mượn mới và chặn gia hạn.
+  Thanh toán xong: hóa đơn đã trả, nợ giảm.
+  Không thanh toán lại hóa đơn đã trả.
+  Không thanh toán hóa đơn của người khác.
+  Giao dịch chờ hết hiệu lực sau 15 phút nếu không hoàn tất.
+
+
+--------------------------------------------------------------------------------
+15. KỊCH BẢN DEMO BẢO VỆ, KHOẢNG 2 ĐẾN 3 PHÚT
+--------------------------------------------------------------------------------
+
+  1. Đăng nhập RD001 / 123456
+  2. Mở phiếu mượn của tôi, chỉ đang mượn, quá hạn, đã trả
+  3. Nếu có phiếu đủ điều kiện: giải thích nút gia hạn và giới hạn 2 lần
+  4. Mở đặt trước, chỉ vị trí hàng chờ hoặc giải thích giữ chỗ 3 ngày
+  5. Mở khoản phạt, chỉ tổng nợ và hóa đơn chưa trả
+  6. Bấm thanh toán một khoản, xác nhận
+  7. Trên cổng thanh toán nhập thẻ thử và OTP
+  8. Chỉ trang kết quả thành công
+  9. Quay lại danh sách phạt: khoản đó không còn trong danh sách chưa trả, tổng nợ giảm
+
+
+--------------------------------------------------------------------------------
+16. CÂU HỎI BẢO VỆ VÀ CÂU TRẢ LỜI MẪU
+--------------------------------------------------------------------------------
+
+Hỏi: Phần của em làm gì?
+Đáp: Em làm phần phiếu mượn của độc giả, đặt trước, nợ phạt và thanh toán
+     trực tuyến trên cổng độc giả.
+
+Hỏi: Độc giả có xem phiếu hoặc trả hộ hóa đơn người khác được không?
+Đáp: Trang lấy dữ liệu theo độc giả đang đăng nhập.
+     Khi gia hạn, máy chủ kiểm tra phiếu thuộc đúng người trong phiên.
+     Khi thanh toán, máy chủ từ chối hóa đơn không thuộc tài khoản đó.
+
+Hỏi: Khi nào được gia hạn?
+Đáp: Phiếu đang mượn, chưa quá hạn, chưa đủ 2 lần, thẻ còn hiệu lực,
+     nợ không quá 50.000 đồng, và đầu sách không đang có người đặt trước.
+
+Hỏi: Gia hạn thêm bao nhiêu ngày?
+Đáp: Máy chủ cộng 7 ngày với sinh viên và 14 ngày với giảng viên.
+     Mỗi phiếu gia hạn tối đa 2 lần.
+
+Hỏi: Đặt trước hoạt động thế nào?
+Đáp: Khi hết bản sẵn sàng, độc giả đặt đầu sách và xếp hàng.
+     Khi có người trả, bản sao được giữ cho người đầu hàng khoảng 3 ngày.
+     Quá hạn thì đơn hết hạn, sách chuyển cho người tiếp theo hoặc về sẵn sàng.
+
+Hỏi: Khi nào hủy được đơn đặt trước?
+Đáp: Chỉ khi đơn còn đang chờ. Hủy xong, nếu đơn đó đang giữ sách
+     thì sách được chuyển cho người tiếp theo hoặc trả về sẵn sàng.
+
+Hỏi: Nợ phạt phát sinh từ đâu?
+Đáp: Khi nhận trả sách: trễ hạn, hỏng hoặc mất.
+     Hệ thống tạo hóa đơn chưa thanh toán và cộng vào nợ độc giả.
+
+Hỏi: Vì sao sau khi trả xong, danh sách phạt không còn hóa đơn đã trả?
+Đáp: Trang khoản phạt của độc giả chỉ lấy các hóa đơn chưa thanh toán.
+     Trả xong thì hóa đơn không còn nằm trong danh sách này, tổng nợ giảm.
+
+Hỏi: Thanh toán thành công thì đổi những gì?
+Đáp: Hóa đơn chuyển đã thanh toán, ghi ngày thanh toán, tổng nợ độc giả giảm.
+
+Hỏi: Vì sao phải kiểm tra chữ ký khi nhận kết quả thanh toán?
+Đáp: Để chắc kết quả đúng là từ cổng thanh toán, không bị sửa số tiền
+     hoặc giả báo thành công.
+
+Hỏi: Sau OTP bị báo không tìm thấy trang thì thường do đâu?
+Đáp: Đường dẫn nhận kết quả sai hoặc trỏ sang địa chỉ không còn chạy.
+     Khi đó hệ thống không cập nhật được hóa đơn.
+
+Hỏi: Nộp phạt trực tuyến khác thu tại quầy thế nào?
+Đáp: Trực tuyến do độc giả tự thanh toán.
+     Tại quầy do thủ thư xác nhận thu tiền mặt.
+
+
+--------------------------------------------------------------------------------
+17. LỖI THƯỜNG GẶP KHI DEMO
+--------------------------------------------------------------------------------
+
+  Chưa đăng nhập → về trang đăng nhập
+  Không còn khoản chưa trả → không có nút thanh toán
+  Hóa đơn đã trả → không tạo được giao dịch mới cho hóa đơn đó
+  Hủy thanh toán giữa chừng → về trang kết quả thất bại, hóa đơn vẫn chưa trả
+  Đường dẫn nhận kết quả sai → sau OTP báo không tìm thấy trang
+  Phiếu quá hạn → không hiện nút gia hạn
+  Đã gia hạn 2 lần → hiện đã hết lượt
+  Có người đặt trước đầu sách → máy chủ từ chối gia hạn
+  Hủy đơn không còn đang chờ → báo không hủy được
+
+
+================================================================================
+Hết tài liệu C3.
+Hai file còn lại:
+  TAI_LIEU_CLIENT_C1_DANG_NHAP_HO_SO.txt
+  TAI_LIEU_CLIENT_C2_TIM_SACH_GIO_MUON.txt
+================================================================================

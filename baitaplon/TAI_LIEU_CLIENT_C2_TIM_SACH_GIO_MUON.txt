@@ -1,0 +1,515 @@
+================================================================================
+  TÀI LIỆU PHẦN C2 — CỔNG ĐỘC GIẢ
+  TÌM SÁCH, GIỎ MƯỢN VÀ GỬI YÊU CẦU MƯỢN
+  Người phụ trách: C2
+================================================================================
+
+Phần này gồm: tra cứu danh mục, lọc sách, xem chi tiết, thêm hoặc xóa giỏ mượn,
+gửi yêu cầu mượn, trang nội quy phía độc giả.
+
+Điều kiện trước: đăng nhập do phần C1 tạo.
+Xem phiếu sau khi mượn thuộc phần C3.
+Tài khoản demo: RD001 / 123456
+
+Điểm cần nói đúng khi bảo vệ:
+  Bấm xác nhận trên giỏ thì hệ thống lập phiếu mượn ngay,
+  trạng thái đang mượn, bản sao chuyển sang đang được mượn.
+  Đây không phải đơn chờ thủ thư duyệt.
+
+
+--------------------------------------------------------------------------------
+1. PHẠM VI FILE VÀ TRÁCH NHIỆM
+--------------------------------------------------------------------------------
+
+Giao diện
+  client/catalog.html        Danh mục, tìm, lọc, thêm giỏ hoặc đặt trước
+  client/cart.html           Chỉ chuyển hướng sang borrow-cart.html
+  client/borrow-cart.html    Giỏ mượn 3 bước, xác nhận lập phiếu
+  client/rules.html          Nội quy mượn trả và biểu phí
+  client/js/client.js        Giỏ mượn, hộp thoại chi tiết sách, đặt trước từ giao diện
+  client/index.html          Ô tìm nhanh và thẻ sách trên trang chủ cũng thêm giỏ được
+
+Máy chủ
+  BookHandler / BookService          Danh sách sách, số bản còn, bản sao theo ISBN
+  CategoryHandler                    Danh sách thể loại
+  ReaderHandler                      Điều kiện mượn hiện trên giỏ
+  LoanHandler / LoanService          Lập phiếu mượn
+  ReservationHandler / ReservationService
+                                     Tạo đơn đặt trước khi hết bản sẵn sàng
+
+Bảng dữ liệu
+  BOOKS          ISBN, tên, tác giả, nhà xuất bản, năm, thể loại
+  BOOK_COPIES    mã bản sao, ISBN, mã vạch, giá, trạng thái
+  CATEGORIES     thể loại
+  LOANS          phiếu được tạo khi mượn thành công
+  READERS        kiểm tra thẻ, hạn mức, nợ phạt
+  RESERVATIONS   đơn đặt trước khi sách hết bản sẵn sàng
+
+
+--------------------------------------------------------------------------------
+2. GIỎ MƯỢN LƯU THẾ NÀO
+--------------------------------------------------------------------------------
+
+Giỏ lưu trên trình duyệt, khóa localStorage: slms_borrow_cart
+Giỏ không ghi vào cơ sở dữ liệu.
+
+Mỗi dòng gồm:
+  ISBN, tên, tác giả, thể loại, vị trí kệ,
+  số bản còn, tổng số bản, thời điểm thêm
+
+Quy tắc giỏ
+  Không thêm trùng một ISBN
+  Tối đa 5 cuốn
+  Thêm hoặc xóa xong cập nhật số trên biểu tượng giỏ và thanh giỏ nổi
+  Mượn thành công thì xóa sạch giỏ
+  Có thể xóa từng cuốn hoặc xóa tất cả
+
+Giỏ chỉ là danh sách chờ.
+Phiếu mượn chỉ được tạo khi bấm xác nhận gửi yêu cầu mượn.
+
+Thêm vào giỏ không bắt buộc đã đăng nhập.
+Mở trang giỏ mượn thì bắt buộc đăng nhập.
+
+
+--------------------------------------------------------------------------------
+3. LUỒNG MỞ DANH MỤC SÁCH
+--------------------------------------------------------------------------------
+
+Màn hình: client/catalog.html
+Có thể mở khi chưa đăng nhập để xem sách.
+
+Bước 1. Mở trang danh mục.
+        Nếu địa chỉ có tham số:
+          q      điền sẵn từ khóa
+          avail=1  bật lọc chỉ sách còn sẵn
+          sort   chọn cách sắp xếp, ví dụ sách mới
+Bước 2. Lấy toàn bộ đầu sách: GET /api/books
+Bước 3. Lấy thể loại: GET /api/categories
+        Đưa từng thể loại vào bộ lọc bên trái.
+Bước 4. Với từng ISBN, hỏi số bản sẵn sàng và tổng số bản:
+        GET /api/books/availability?isbn=...
+        Nếu lời gọi này lỗi, trang tạm hiện 3 bản sẵn / 5 bản tổng.
+Bước 5. Ghép thêm năm xuất bản, mã phân loại, vị trí kệ để hiển thị.
+        Nếu thiếu năm thì trang tự gán một năm để lọc giao diện.
+Bước 6. Hiện tổng số biểu ghi, chạy bộ lọc, vẽ danh sách.
+
+Mỗi thẻ sách hiện
+  tên, tác giả, năm, thể loại, ISBN
+  vị trí kệ
+  còn sẵn hoặc hết sách
+  số bản sẵn sàng / tổng số bản
+  nút “Thêm vào giỏ mượn” nếu còn ít nhất 1 bản
+  nút “Đặt trước” nếu hết bản sẵn sàng
+  nút chi tiết
+
+Cách xem
+  Dạng lưới hoặc dạng danh sách.
+
+Nhánh lỗi
+  Không tải được sách: hiện lỗi trên vùng kết quả.
+  Không có sách khớp bộ lọc: hiện “Không tìm thấy tài liệu phù hợp”,
+  kèm nút xóa tất cả bộ lọc.
+
+
+--------------------------------------------------------------------------------
+4. LUỒNG TÌM KIẾM VÀ LỌC
+--------------------------------------------------------------------------------
+
+Bộ lọc chạy trên danh sách đã tải sẵn, không gọi lại toàn bộ sách mỗi lần đổi điều kiện.
+
+Độc giả có thể
+  Gõ từ khóa, bấm tìm hoặc nhấn Enter
+  Khớp tên, tác giả, ISBN hoặc tên thể loại
+  Chỉ hiện sách còn sẵn trên kệ
+  Lọc theo một thể loại
+  Lọc theo năm: 2024, từ 2020 đến 2023, trước 2020
+  Sắp xếp: độ liên quan, mới cập nhật theo năm, còn nhiều bản, tên A đến Z
+  Quét mã để đưa giá trị vào ô tìm, rồi lọc
+  Xóa từ khóa, bỏ từng điều kiện, hoặc xóa tất cả bộ lọc
+
+Bước 1. Đổi từ khóa hoặc bộ lọc.
+Bước 2. Lọc danh sách đang có trên trang.
+Bước 3. Hiện các điều kiện đang lọc dưới dạng thẻ nhỏ.
+Bước 4. Đếm số kết quả, số còn sẵn, số hết.
+Bước 5. Vẽ lại danh sách.
+
+Từ trang chủ
+  Ô tìm nhanh chuyển sang catalog.html?q=...
+  Danh mục đọc từ khóa đó và lọc ngay khi tải xong.
+
+Nút bản đồ kệ chỉ hiện thông báo vị trí tầng, không đổi dữ liệu.
+
+
+--------------------------------------------------------------------------------
+5. LUỒNG XEM CHI TIẾT SÁCH
+--------------------------------------------------------------------------------
+
+Bước 1. Bấm bìa, tên sách hoặc nút chi tiết.
+Bước 2. Mở hộp thoại, hiện “Đang tải thông tin sách...”.
+Bước 3. Tìm sách theo ISBN trong danh sách GET /api/books.
+        Không thấy thì báo không tìm thấy.
+Bước 4. Lấy số bản sẵn sàng và danh sách bản sao:
+        GET /api/books/availability?isbn=...
+        GET /api/books/copies?isbn=...
+Bước 5. Hiện tên, tác giả, nhà xuất bản, năm, thể loại, vị trí,
+        số bản còn, trạng thái còn hoặc hết.
+Bước 6. Hiện bảng bản sao: mã vạch, vị trí, trạng thái.
+        Bản sẵn sàng có nút “Mượn bản này”, thực chất là thêm ISBN vào giỏ.
+Bước 7. Còn sách: nút thêm vào giỏ.
+        Hết sách: nút đặt trước.
+Bước 8. Đóng hộp thoại hoặc bấm ra ngoài để quay lại danh sách.
+
+Lưu ý
+  Giỏ lưu theo ISBN, không lưu mã vạch của một bản sao cụ thể.
+  Khi xác nhận mượn, hệ thống mới chọn một bản đang sẵn sàng.
+
+
+--------------------------------------------------------------------------------
+6. LUỒNG THÊM VÀO GIỎ MƯỢN
+--------------------------------------------------------------------------------
+
+Điều kiện trên giao diện: sách còn ít nhất một bản sẵn sàng.
+
+Bước 1. Bấm “Thêm vào giỏ mượn”, hoặc “Mượn bản này” trong chi tiết.
+Bước 2. Đọc giỏ hiện tại.
+Bước 3. Nếu ISBN đã có trong giỏ:
+        cảnh báo sách đã có trong giỏ, không thêm.
+Bước 4. Nếu giỏ đã đủ 5 cuốn:
+        cảnh báo đạt giới hạn tối đa 5 cuốn, không thêm.
+Bước 5. Thêm dòng mới, ghi lại localStorage.
+Bước 6. Cập nhật số trên giỏ, báo thêm thành công.
+
+Xóa một cuốn
+  Bấm dấu xóa trên trang giỏ
+  Bỏ ISBN đó khỏi giỏ
+  Vẽ lại danh sách và số lượng
+
+Xóa tất cả
+  Nút “Xóa tất cả” trên trang giỏ
+  Xóa khóa giỏ, vẽ lại trạng thái trống
+
+
+--------------------------------------------------------------------------------
+7. LUỒNG ĐẶT TRƯỚC TỪ DANH MỤC
+--------------------------------------------------------------------------------
+
+Điều kiện trên giao diện: số bản sẵn sàng bằng 0.
+
+Bước 1. Bấm “Đặt trước” trên thẻ sách hoặc trong hộp thoại chi tiết.
+Bước 2. Nếu chưa có mã độc giả:
+        nhắc đăng nhập, sau khoảng 1,2 giây chuyển sang login.html.
+Bước 3. Nếu đã đăng nhập:
+        gửi POST /api/reservations với readerId và isbn.
+Bước 4. Máy chủ kiểm tra:
+        mã độc giả và ISBN không được trống
+        độc giả phải tồn tại
+        thẻ ACTIVE, còn hạn, nợ phạt không quá 50.000 đồng
+        đầu sách phải tồn tại
+        phải không còn bản sẵn sàng
+        nếu vẫn còn bản sẵn sàng thì từ chối, yêu cầu mượn trực tiếp
+Bước 5. Tạo đơn:
+        mã dạng RS + thời điểm + 3 chữ số
+        trạng thái Pending
+        hạn tạm thời = thời điểm đặt + 3 ngày
+        hạn này được tính lại khi bản sao được giữ cho người đặt
+Bước 6. Báo đặt trước thành công, đóng hộp thoại nếu đang mở.
+
+Nhánh lỗi
+  Không đủ điều kiện, sách còn bản, hoặc ISBN không tồn tại:
+  hiện thông báo lỗi, không tạo đơn.
+
+Phần theo dõi đơn, hàng chờ và hủy đơn thuộc C3.
+C2 chỉ cần giải thích: hết sách thì không thêm giỏ, chuyển sang đặt trước.
+
+
+--------------------------------------------------------------------------------
+8. LUỒNG TRANG GIỎ MƯỢN, 3 BƯỚC
+--------------------------------------------------------------------------------
+
+Màn hình: client/borrow-cart.html
+client/cart.html chỉ chuyển sang trang này.
+
+----- 8.1. Chuẩn bị -----
+
+Bước 1. Vẽ menu, thanh giỏ, chân trang.
+Bước 2. Gọi requireLogin. Chưa đăng nhập thì về login.html.
+Bước 3. Lấy điều kiện mượn:
+        GET /api/readers/eligibility?readerId=...
+Bước 4. Hiện tên, mã, số đang mượn / hạn mức.
+Bước 5. Đọc giỏ và vẽ danh sách.
+
+Nếu giỏ trống
+  Hiện thông báo trống
+  Khóa nút tiếp tục, chữ trên nút là “Giỏ mượn đang trống”
+  Có liên kết sang danh mục
+
+Nếu có sách
+  Hiện từng cuốn: tên, tác giả, ISBN, vị trí
+  Cho xóa từng cuốn
+  Hiện số cuốn trong giỏ
+  Tính số còn được mượn thêm theo mức 5 cuốn trên giao diện
+  Vẽ thanh tiến độ
+
+Ghi chú khi bảo vệ
+  Thanh tiến độ trên giỏ đang tính theo mức 5 cuốn.
+  Hạn mức thật do máy chủ kiểm tra theo loại độc giả:
+  sinh viên 5 cuốn, giảng viên 10 cuốn.
+  Khối “đối soát điều kiện” trên giỏ là nội dung hiển thị sẵn,
+  không phải kết quả kiểm tra trực tiếp từng quy tắc.
+  Điều kiện thật được máy chủ kiểm tra lúc lập phiếu.
+
+----- 8.2. Bước 1: kiểm tra giỏ -----
+
+  Xem sách đã chọn, xóa bớt nếu cần.
+  Bấm tiếp tục sang bước hẹn giờ và chi nhánh.
+  Giỏ trống thì không sang bước 2 được.
+
+----- 8.3. Bước 2: chọn nơi nhận và giờ nhận -----
+
+  Chọn cơ sở: Hà Nội hoặc TP. Hồ Chí Minh
+  Chọn ngày: hôm nay hoặc ngày mai
+  Chọn khung giờ: sáng, chiều, hoặc tối
+  Có thể ghi chú gửi thủ thư
+  Ô cam kết nội quy được tick sẵn, độc giả có thể bỏ tick
+  Bên phải hiện tổng số sách, chi nhánh, khung giờ
+  Có nút quay lại giỏ
+
+Thông tin cơ sở, ngày, giờ và ghi chú chỉ dùng trên giao diện.
+Khi gửi yêu cầu, trình duyệt không gửi các thông tin này lên máy chủ.
+Máy chủ chỉ nhận mã độc giả và mã vạch của bản sao.
+
+
+--------------------------------------------------------------------------------
+9. LUỒNG GỬI YÊU CẦU MƯỢN
+--------------------------------------------------------------------------------
+
+Bước 1. Bấm “Xác nhận gửi yêu cầu mượn”.
+Bước 2. Nếu không còn mã độc giả: về login.html.
+Bước 3. Nếu giỏ trống: cảnh báo, quay về bước 1.
+Bước 4. Nếu bỏ tick cam kết nội quy:
+        cảnh báo phải xác nhận cam kết, dừng lại.
+Bước 5. Khóa nút, đổi chữ thành “Đang xử lý tạo phiếu mượn...”.
+Bước 6. Lần lượt với từng sách trong giỏ:
+
+  6.1. Lấy bản sao theo ISBN
+       GET /api/books/copies?isbn=...
+  6.2. Chọn bản sao đầu tiên có trạng thái AVAILABLE
+  6.3. Không còn bản sẵn sàng:
+       báo sách vừa hết bản sẵn có trên kệ, dừng vòng lặp
+  6.4. Gửi POST /api/loans/borrow với:
+       readerId của người đang đăng nhập
+       barcode của bản sao vừa chọn
+  6.5. Giữ mã phiếu đầu tiên để hiện trên màn hình kết quả
+
+Bước 7. LoanService.createLoan xử lý một yêu cầu như sau:
+
+  7.1. Mã độc giả và mã vạch không được trống
+  7.2. Xử lý các đơn đặt trước đã hết hạn giữ chỗ
+  7.3. Mở giao dịch cơ sở dữ liệu
+  7.4. Tìm độc giả. Không thấy thì từ chối
+  7.5. Đếm số sách đang mượn
+  7.6. Kiểm tra canBorrow:
+       thẻ không ACTIVE          → “Thẻ độc giả không hợp lệ”
+       thẻ hết hạn               → “Thẻ thư viện đã hết hạn”
+       nợ phạt lớn hơn 50.000    → “Nợ phạt vượt quá 50.000 VNĐ”
+       đã đủ hạn mức             → “Đã mượn tối đa số sách cho phép”
+  7.7. Tìm bản sao theo mã vạch. Không thấy thì từ chối
+  7.8. Nếu bản sao đang Reserved:
+       chỉ cho mượn khi độc giả này đang được giữ chỗ đúng lượt
+       nếu đang giữ cho người khác thì từ chối
+  7.9. Nếu không phải Reserved và không sẵn sàng:
+       từ chối, báo trạng thái hiện tại của bản sao
+  7.10. Hạn trả = thời điểm mượn + số ngày theo loại độc giả
+        sinh viên 14 ngày, giảng viên 30 ngày
+  7.11. Tạo mã phiếu dạng LN + thời điểm + 3 chữ số
+  7.12. Lưu phiếu trạng thái BORROWED
+  7.13. Bản sao chuyển sang Loaned
+  7.14. Nếu vừa mượn bản đang giữ chỗ cho chính độc giả này:
+        đơn đặt trước chuyển sang Fulfilled
+  7.15. Ghi nhận giao dịch. Lỗi thì hoàn tác phiếu đó
+
+Bước 8. Nếu tất cả sách trong giỏ đều lập phiếu thành công:
+  Hiện mã phiếu đầu tiên
+  Vẽ mã vạch của mã phiếu đó
+  Hiện cơ sở nhận đã chọn trên giao diện
+  Xóa giỏ
+  Báo lập phiếu thành công
+  Chuyển sang bước 3
+
+Bước 9. Nếu một sách lỗi giữa chừng:
+  Hiện thông báo lỗi
+  Không chuyển sang màn hình thành công
+  Các phiếu đã tạo trước đó trong cùng lần gửi vẫn còn
+  Giỏ chưa bị xóa
+  Mở lại giỏ và gửi lại có thể bị từ chối vì sách đã mượn hoặc hết hạn mức
+
+Bước 10. Trên màn hình thành công có hai lối đi:
+  “Xem phiếu mượn của tôi” → loans.html, phần C3
+  “Tiếp tục tra cứu sách” → catalog.html
+
+Mỗi cuốn trong giỏ tạo một phiếu riêng, vì mỗi phiếu gắn với một bản sao.
+
+
+--------------------------------------------------------------------------------
+10. LUỒNG TRANG NỘI QUY
+--------------------------------------------------------------------------------
+
+Màn hình: client/rules.html
+Trang này chỉ để đọc, không ghi dữ liệu.
+
+Nội dung trên trang
+  Điều kiện mượn: thẻ còn hạn, nợ dưới 50.000 đồng
+  Quy trình mượn online: thêm giỏ, chọn cơ sở và giờ, nhận mã phiếu
+  Gia hạn tối đa 2 lần nếu chưa quá hạn và không có người khác đặt trước
+  Đặt trước khi hết bản khả dụng, giữ chỗ 3 ngày
+  Phạt trễ hạn 5.000 đồng / ngày / cuốn
+  Mất sách: 150% giá bản sao
+  Hỏng sách: 100% đến 200% giá sách
+  Nợ trên 50.000 đồng: tạm khóa mượn mới
+  Giờ phục vụ thư viện
+
+Khi bảo vệ, hạn mức đang chạy thật trong hệ thống là:
+  Sinh viên: tối đa 5 cuốn, 14 ngày
+  Giảng viên: tối đa 10 cuốn, 30 ngày
+
+Trang nội quy có thêm dòng học viên sau đại học và hạn mức giảng viên khác.
+Nếu thầy hỏi số đang áp dụng, trả lời theo hạn mức hệ thống đang kiểm tra
+ở bước lập phiếu.
+
+
+--------------------------------------------------------------------------------
+11. LUỒNG TỔNG HỢP ĐỂ KỂ KHI BẢO VỆ
+--------------------------------------------------------------------------------
+
+  Đăng nhập ở phần C1
+      → vào danh mục, có thể tìm từ trang chủ
+      → tải sách, thể loại, số bản còn
+      → tìm theo tên, tác giả, ISBN, thể loại
+      → lọc còn sẵn, thể loại, năm; sắp xếp danh sách
+      → xem chi tiết và danh sách bản sao
+      → còn sách: thêm giỏ, tối đa 5, không trùng ISBN
+      → hết sách: đặt trước nếu đã đăng nhập
+      → mở giỏ mượn, bắt buộc đăng nhập
+      → xem hạn mức, chỉnh giỏ
+      → chọn cơ sở và giờ nhận trên giao diện
+      → xác nhận cam kết nội quy
+      → với từng ISBN: lấy bản AVAILABLE, gửi lập phiếu
+      → máy chủ kiểm tra thẻ, hạn thẻ, nợ, hạn mức, trạng thái bản sao
+      → tạo phiếu BORROWED, bản sao chuyển Loaned
+      → xóa giỏ, hiện mã phiếu
+      → xem phiếu ở phần C3
+
+
+--------------------------------------------------------------------------------
+12. DỮ LIỆU ĐỌC VÀ GHI
+--------------------------------------------------------------------------------
+
+Mở danh mục     đọc BOOKS, CATEGORIES, BOOK_COPIES
+Xem chi tiết    đọc BOOKS, BOOK_COPIES
+Thêm giỏ        chỉ ghi localStorage
+Đặt trước       ghi RESERVATIONS, trạng thái Pending
+Mở giỏ          đọc READERS và số phiếu đang mượn
+Lập phiếu       đọc READERS, LOANS, BOOK_COPIES, RESERVATIONS
+                ghi LOANS trạng thái BORROWED
+                ghi BOOK_COPIES trạng thái Loaned
+                nếu nhận sách giữ chỗ thì ghi RESERVATIONS thành Fulfilled
+
+
+--------------------------------------------------------------------------------
+13. QUY TẮC CẦN NHỚ
+--------------------------------------------------------------------------------
+
+  Sinh viên: tối đa 5 cuốn, 14 ngày
+  Giảng viên: tối đa 10 cuốn, 30 ngày
+  Nợ phạt lớn hơn 50.000 đồng: không được mượn
+  Thẻ không ACTIVE hoặc hết hạn: không được mượn
+  Chỉ mượn bản sao sẵn sàng, hoặc bản đang giữ chỗ đúng cho độc giả đó
+  Giỏ tối đa 5 cuốn, không trùng ISBN
+  Một đầu sách có nhiều bản sao; phiếu mượn gắn với một bản sao cụ thể
+  Đặt trước chỉ khi không còn bản sẵn sàng
+  Trả sách không làm trên cổng độc giả; trả tại quầy, thuộc phần quản trị
+
+
+--------------------------------------------------------------------------------
+14. KỊCH BẢN DEMO BẢO VỆ, KHOẢNG 2 ĐẾN 3 PHÚT
+--------------------------------------------------------------------------------
+
+  1. Đăng nhập RD001 / 123456
+  2. Vào danh mục, tìm một cuốn theo tên
+  3. Chỉ thẻ sách: còn sẵn hoặc hết, số bản, vị trí kệ
+  4. Mở chi tiết, chỉ bảng bản sao
+  5. Thêm một cuốn còn sẵn vào giỏ
+  6. Thử thêm trùng → chỉ cảnh báo
+  7. Mở giỏ mượn, chỉ số đang mượn / hạn mức
+  8. Sang bước hẹn nhận, giữ tick nội quy, gửi yêu cầu mượn
+  9. Chỉ mã phiếu vừa tạo, rồi mở phiếu mượn của tôi nếu cần
+ 10. Mở nội quy, nói hạn mức và ngưỡng nợ 50.000 đồng
+ 11. Nếu có sách hết bản: chỉ nút đặt trước
+
+
+--------------------------------------------------------------------------------
+15. CÂU HỎI BẢO VỆ VÀ CÂU TRẢ LỜI MẪU
+--------------------------------------------------------------------------------
+
+Hỏi: Phần của em làm gì?
+Đáp: Em làm phần tra cứu sách, giỏ mượn và gửi yêu cầu mượn trên cổng độc giả,
+     kèm trang nội quy.
+
+Hỏi: Vì sao tách đầu sách và bản sao?
+Đáp: Đầu sách là thông tin chung theo ISBN. Bản sao là cuốn thật để mượn,
+     mỗi cuốn có mã vạch và trạng thái riêng. Một đầu sách có nhiều bản sao.
+
+Hỏi: Giỏ mượn lưu ở đâu? Khi nào mới tạo phiếu?
+Đáp: Giỏ lưu tạm trên trình duyệt. Chỉ khi xác nhận gửi yêu cầu,
+     hệ thống mới tạo phiếu mượn trong cơ sở dữ liệu.
+
+Hỏi: Khi nào không thêm được vào giỏ?
+Đáp: Sách đã có trong giỏ, hoặc giỏ đã đủ 5 cuốn.
+     Sách hết bản sẵn sàng thì không hiện nút thêm giỏ.
+
+Hỏi: Máy chủ kiểm tra gì trước khi cho mượn?
+Đáp: Thẻ đang hoạt động và còn hạn, nợ phạt không quá 50.000 đồng,
+     chưa đủ số sách tối đa, bản sao còn sẵn sàng hoặc đang giữ chỗ đúng chủ.
+
+Hỏi: Mượn thành công thì dữ liệu đổi thế nào?
+Đáp: Thêm phiếu trạng thái đang mượn, tính hạn trả theo loại độc giả,
+     bản sao chuyển sang đang được mượn.
+
+Hỏi: Xác nhận mượn xong thì sách đã được ghi nhận đang mượn chưa?
+Đáp: Rồi. Hệ thống lập phiếu ngay khi xác nhận, không chờ duyệt thêm trên cổng độc giả.
+
+Hỏi: Hết sách thì làm gì?
+Đáp: Không thêm giỏ. Độc giả đã đăng nhập có thể đặt trước để xếp hàng chờ.
+     Theo dõi đơn thuộc phần phiếu và đặt trước.
+
+Hỏi: Nếu lúc gửi yêu cầu sách vừa hết bản thì sao?
+Đáp: Hệ thống báo sách vừa hết bản sẵn có, dừng lần gửi đó.
+
+Hỏi: Hạn trả được tính thế nào?
+Đáp: Thời điểm mượn cộng số ngày tối đa theo loại độc giả:
+     sinh viên 14 ngày, giảng viên 30 ngày.
+
+Hỏi: Một lần mượn 3 cuốn thì tạo mấy phiếu?
+Đáp: Ba phiếu, mỗi phiếu gắn với một bản sao.
+
+
+--------------------------------------------------------------------------------
+16. LỖI THƯỜNG GẶP KHI DEMO
+--------------------------------------------------------------------------------
+
+  Chưa đăng nhập mà mở giỏ → về trang đăng nhập
+  Giỏ trống → không sang bước tiếp và không gửi mượn được
+  Bỏ tick nội quy → bị nhắc, không gửi
+  Đang nợ phạt trên 50.000 đồng → máy chủ từ chối mượn
+  Đã mượn đủ hạn mức → máy chủ từ chối
+  Sách hết bản → không có nút thêm giỏ
+  Thêm trùng ISBN → cảnh báo, số lượng giỏ không tăng
+  Giỏ đủ 5 cuốn → không thêm được cuốn thứ 6
+
+
+================================================================================
+Hết tài liệu C2.
+Hai file còn lại:
+  TAI_LIEU_CLIENT_C1_DANG_NHAP_HO_SO.txt
+  TAI_LIEU_CLIENT_C3_PHIEU_DAT_TRUOC_PHAT.txt
+================================================================================

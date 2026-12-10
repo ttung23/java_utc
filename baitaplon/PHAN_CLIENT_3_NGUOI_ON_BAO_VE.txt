@@ -1,0 +1,314 @@
+================================================================================
+  PHÂN CÔNG CỔNG ĐỘC GIẢ (CLIENT) — 3 NGƯỜI
+  Mỗi người 1 phần, dùng để học và bảo vệ
+================================================================================
+
+Cổng độc giả nằm ở: /client/
+Tài khoản demo: RD001 / 123456
+
+Ba phần:
+  Người 1 (C1) — Vào hệ thống và hồ sơ cá nhân
+  Người 2 (C2) — Tìm sách, giỏ mượn, gửi yêu cầu mượn
+  Người 3 (C3) — Phiếu của tôi, đặt trước, nợ phạt và thanh toán
+
+Luồng chung khi demo:
+  C1 đăng nhập → C2 tìm sách / thêm giỏ / mượn → C3 xem phiếu / đặt trước / nộp phạt
+
+
+--------------------------------------------------------------------------------
+NGƯỜI 1 — C1: VÀO HỆ THỐNG VÀ HỒ SƠ CÁ NHÂN
+--------------------------------------------------------------------------------
+
+Phụ trách:
+  Đăng ký, đăng nhập, đăng xuất, trang chủ, hồ sơ, đổi mật khẩu.
+  Chặn trang khi chưa đăng nhập.
+
+Màn hình cần nắm:
+  - client/login.html          Đăng nhập độc giả
+  - client/register.html       Đăng ký thẻ độc giả mới
+  - client/index.html          Trang chủ: thống kê cá nhân, sách, cảnh báo nợ
+  - client/profile.html        Hồ sơ, sửa thông tin, đổi mật khẩu
+  - client/js/client.js        Phần phiên đăng nhập, menu đầu trang, bắt buộc login
+
+Bảng dữ liệu liên quan:
+  - Độc giả (READERS): mã, họ tên, loại, hạn thẻ, nợ phạt, trạng thái, email, SĐT, mật khẩu
+  - Tài khoản cán bộ không thuộc phần này (thuộc cổng Admin)
+
+API cần nhớ ý nghĩa (không cần thuộc lòng đường dẫn):
+  - Đăng nhập độc giả
+  - Đăng ký tài khoản mới
+  - Đăng xuất
+  - Lấy thông tin đang đăng nhập
+  - Cập nhật hồ sơ
+  - Đổi mật khẩu
+  - Thống kê cá nhân trên trang chủ (số phiếu, quá hạn, đặt trước, nợ phạt)
+  - Kiểm tra độc giả còn đủ điều kiện mượn hay không
+
+Luồng cần thuộc:
+  1. Mở /client/login.html
+  2. Nhập mã độc giả + mật khẩu
+  3. Hệ thống kiểm tra, tạo phiên (token) lưu trên trình duyệt
+  4. Vào trang chủ
+  5. Các trang khác gọi hàm bắt buộc đăng nhập; chưa login thì đẩy về login
+  6. Hồ sơ: xem hạn thẻ, nợ phạt, điều kiện mượn; sửa email/SĐT; đổi mật khẩu
+  7. Đăng xuất: xóa phiên, về trang đăng nhập
+
+Quy tắc gắn với phần này:
+  - Mật khẩu được mã hóa, không lưu dạng chữ thường
+  - Vai trò độc giả khác vai trò thủ thư / quản trị
+  - Thẻ hết hạn hoặc bị khóa thì không mượn được
+  - Nợ phạt trên hồ sơ lấy từ bảng độc giả
+
+Demo bảo vệ (khoảng 2–3 phút):
+  1. Mở trang đăng nhập, nhập sai mật khẩu → báo lỗi
+  2. Đăng nhập RD001 / 123456 → vào trang chủ
+  3. Chỉ các số liệu cá nhân trên trang chủ
+  4. Vào hồ sơ, sửa thông tin hoặc giải thích điều kiện mượn
+  5. Đăng xuất, thử vào trang chủ khi chưa login → bị đẩy về đăng nhập
+  6. Nếu kịp: đăng ký một tài khoản mới
+
+Câu hỏi thầy thường hỏi + cách trả lời:
+
+  Hỏi: Phần em làm trên cổng độc giả là gì?
+  Trả lời: Em phụ trách đăng ký, đăng nhập, trang chủ và hồ sơ. Độc giả phải đăng
+           nhập mới dùng được các trang còn lại.
+
+  Hỏi: Đăng nhập lưu trạng thái ở đâu?
+  Trả lời: Sau khi máy chủ xác thực, trình duyệt lưu mã phiên. Mỗi lần gọi API
+           sẽ gửi kèm mã này. Đăng xuất thì xóa mã phiên.
+
+  Hỏi: Vì sao chưa đăng nhập không vào được trang khác?
+  Trả lời: Mỗi trang gọi hàm kiểm tra đăng nhập. Thiếu mã độc giả hoặc mã phiên
+           thì chuyển về trang đăng nhập.
+
+  Hỏi: Mật khẩu lưu thế nào?
+  Trả lời: Lưu dạng đã mã hóa trong bảng độc giả, không lưu mật khẩu gốc.
+
+  Hỏi: Trang chủ lấy những thông tin gì?
+  Trả lời: Thống kê cá nhân: số phiếu mượn, phiếu quá hạn, đơn đặt trước, nợ phạt
+           chưa trả; kèm danh sách sách và điều kiện mượn của độc giả.
+
+  Hỏi: Đăng ký tạo ra dữ liệu ở bảng nào?
+  Trả lời: Tạo bản ghi mới trong bảng độc giả, gán mã, mật khẩu mã hóa, hạn thẻ
+           và trạng thái đang hoạt động.
+
+
+--------------------------------------------------------------------------------
+NGƯỜI 2 — C2: TÌM SÁCH, GIỎ MƯỢN, GỬI YÊU CẦU MƯỢN
+--------------------------------------------------------------------------------
+
+Phụ trách:
+  Tra cứu sách, xem còn bao nhiêu bản, thêm giỏ mượn, gửi yêu cầu mượn,
+  trang nội quy phía độc giả.
+
+Màn hình cần nắm:
+  - client/catalog.html        Tìm sách, lọc, xem còn sẵn hay hết
+  - client/cart.html           Giỏ (nếu dùng)
+  - client/borrow-cart.html    Giỏ mượn, kiểm tra điều kiện, gửi yêu cầu mượn
+  - client/rules.html          Nội quy mượn trả, phạt, chặn mượn
+  - client/js/client.js        Phần giỏ: thêm / xóa / giới hạn số cuốn
+
+Bảng dữ liệu liên quan:
+  - Đầu sách (BOOKS): ISBN, tên, tác giả, thể loại, vị trí
+  - Bản sao (BOOK_COPIES): mã bản sao, mã vạch, giá, trạng thái
+  - Thể loại (CATEGORIES)
+  - Phiếu mượn (LOANS): được tạo khi gửi yêu cầu mượn thành công
+  - Độc giả (READERS): dùng để kiểm tra điều kiện trước khi mượn
+
+API cần nhớ ý nghĩa:
+  - Lấy danh sách sách
+  - Lấy danh sách thể loại
+  - Xem tình trạng còn bản của một ISBN
+  - Lấy bản sao theo ISBN
+  - Kiểm tra độc giả đủ điều kiện mượn
+  - Lập phiếu mượn
+
+Luồng cần thuộc:
+  1. Đã đăng nhập (phần C1)
+  2. Vào danh mục, tìm theo tên / thể loại
+  3. Hệ thống cho biết sách còn bản sẵn sàng hay đã hết
+  4. Thêm vào giỏ mượn (lưu trên trình duyệt)
+  5. Giỏ có giới hạn số cuốn (tối đa khoảng 5)
+  6. Vào giỏ mượn: kiểm tra thẻ, nợ phạt, hạn mức
+  7. Gửi yêu cầu mượn → tạo phiếu mượn, bản sao chuyển sang đang mượn
+  8. Nếu không đủ điều kiện thì báo lỗi, không tạo phiếu
+
+Quy tắc gắn với phần này:
+  - Sinh viên: tối đa 5 cuốn, mượn 14 ngày
+  - Giảng viên: tối đa 10 cuốn, mượn 30 ngày
+  - Nợ phạt lớn hơn 50.000 đồng thì bị chặn mượn
+  - Chỉ mượn bản sao đang sẵn sàng
+  - Không còn bản sẵn sàng thì nên đặt trước (phần C3), không mượn được
+
+Demo bảo vệ (khoảng 2–3 phút):
+  1. Đăng nhập RD001
+  2. Vào danh mục, tìm một cuốn
+  3. Chỉ trạng thái còn / hết bản
+  4. Thêm sách còn sẵn vào giỏ
+  5. Mở giỏ mượn, giải thích kiểm tra điều kiện
+  6. Gửi yêu cầu mượn thành công (nếu dữ liệu cho phép)
+  7. Mở trang nội quy, nói 1–2 quy tắc: hạn mức và nợ phạt
+
+Câu hỏi thầy thường hỏi + cách trả lời:
+
+  Hỏi: Em phụ trách phần nào?
+  Trả lời: Em phụ trách tra cứu sách, giỏ mượn và gửi yêu cầu mượn trên cổng độc giả.
+
+  Hỏi: Vì sao tách đầu sách và bản sao?
+  Trả lời: Đầu sách là thông tin chung theo ISBN. Bản sao là cuốn thật để mượn,
+           mỗi cuốn có mã vạch và trạng thái riêng. Một đầu sách có nhiều bản sao.
+
+  Hỏi: Giỏ mượn lưu ở đâu?
+  Trả lời: Lưu tạm trên trình duyệt. Khi xác nhận mượn mới gửi lên máy chủ để tạo phiếu.
+
+  Hỏi: Khi nào không được thêm / gửi mượn?
+  Trả lời: Chưa đăng nhập; giỏ đầy; sách hết bản sẵn sàng; thẻ hết hạn; đang mượn
+           đủ hạn mức; nợ phạt vượt 50.000 đồng.
+
+  Hỏi: Mượn thành công thì dữ liệu đổi thế nào?
+  Trả lời: Tạo phiếu mượn trạng thái đang mượn, tính hạn trả theo loại độc giả,
+           bản sao chuyển sang đang được mượn.
+
+  Hỏi: Hết sách thì độc giả làm gì?
+  Trả lời: Không mượn được bản sẵn sàng. Độc giả đặt trước đầu sách, phần này
+           do bạn phụ trách phiếu và đặt trước theo dõi.
+
+
+--------------------------------------------------------------------------------
+NGƯỜI 3 — C3: PHIẾU CỦA TÔI, ĐẶT TRƯỚC, NỢ PHẠT VÀ THANH TOÁN
+--------------------------------------------------------------------------------
+
+Phụ trách:
+  Xem phiếu mượn của chính mình, gia hạn, xem / hủy đặt trước,
+  xem nợ phạt, nộp phạt trực tuyến, xem kết quả thanh toán.
+
+Màn hình cần nắm:
+  - client/loans.html            Phiếu mượn của tôi, gia hạn
+  - client/reservations.html     Đặt trước của tôi, vị trí hàng chờ, hủy đơn
+  - client/fines.html            Nợ phạt, nộp 1 khoản hoặc nộp tất cả
+  - client/payment-result.html   Kết quả sau thanh toán
+  - client/vnpay-sandbox.html    Trang giả lập cổng thanh toán (nếu chạy chế độ local)
+
+Bảng dữ liệu liên quan:
+  - Phiếu mượn (LOANS): chỉ xem phiếu của độc giả đang đăng nhập
+  - Đặt trước (RESERVATIONS): đơn của độc giả, trạng thái, hạn giữ chỗ
+  - Hóa đơn phạt (FINES): lý do, số tiền, chưa trả / đã trả
+  - Độc giả (READERS): tổng nợ phạt giảm khi thanh toán thành công
+  - Bản sao (BOOK_COPIES): liên quan khi đặt trước giữ chỗ
+
+API cần nhớ ý nghĩa:
+  - Lấy danh sách phiếu mượn theo độc giả
+  - Gia hạn phiếu mượn
+  - Lấy danh sách đặt trước theo độc giả
+  - Xem vị trí hàng chờ của một đơn đặt trước
+  - Hủy đơn đặt trước
+  - Lấy danh sách phạt theo độc giả
+  - Tạo yêu cầu thanh toán VNPay
+  - Nhận kết quả thanh toán rồi cập nhật hóa đơn đã trả
+
+Luồng cần thuộc — phiếu mượn:
+  1. Vào trang phiếu mượn của tôi
+  2. Hệ thống chỉ lấy phiếu của độc giả đang đăng nhập
+  3. Hiện đang mượn / đã trả / quá hạn
+  4. Gia hạn nếu còn đủ điều kiện
+
+Luồng cần thuộc — đặt trước:
+  1. Đặt trước khi sách hết bản sẵn sàng
+  2. Xem đơn đang chờ, vị trí hàng chờ
+  3. Khi có người trả sách: bản sao được giữ chỗ cho người đầu hàng trong 3 ngày
+  4. Có thể hủy đơn đang chờ
+  5. Quá hạn không lấy thì đơn hết hạn
+
+Luồng cần thuộc — nộp phạt:
+  1. Vào trang khoản phạt, xem tổng nợ chưa trả
+  2. Bấm thanh toán một khoản hoặc tất cả
+  3. Hệ thống tạo yêu cầu thanh toán, chuyển sang cổng VNPay
+  4. Nhập thẻ thử nghiệm + mã OTP
+  5. VNPay gọi lại hệ thống
+  6. Máy chủ kiểm tra chữ ký, đánh dấu đã thanh toán, giảm nợ độc giả
+  7. Hiện trang kết quả thành công hoặc thất bại
+
+Quy tắc gắn với phần này:
+  - Phạt trễ hạn: 5.000 đồng / ngày / cuốn
+  - Phạt hỏng / mất: theo phần trăm giá bản sao
+  - Nợ vượt 50.000 đồng thì bị chặn mượn đến khi nộp
+  - Độc giả chỉ xem và thanh toán hóa đơn của chính mình
+  - Thanh toán tại quầy bằng tiền mặt là phần Admin, không thuộc phần này
+  - Thẻ thử thành công: NCB, 9704198526191432198, NGUYEN VAN A, 07/15, OTP 123456
+
+Demo bảo vệ (khoảng 2–3 phút):
+  1. Đăng nhập RD001
+  2. Mở phiếu mượn của tôi, giải thích trạng thái
+  3. Mở đặt trước, chỉ đơn đang chờ hoặc giải thích hàng chờ 3 ngày
+  4. Mở khoản phạt, chỉ các hóa đơn chưa trả
+  5. Bấm thanh toán VNPay, đi hết tới trang kết quả
+  6. Quay lại danh sách phạt: khoản vừa trả phải chuyển đã thanh toán
+
+Câu hỏi thầy thường hỏi + cách trả lời:
+
+  Hỏi: Em phụ trách phần nào?
+  Trả lời: Em phụ trách phiếu mượn của độc giả, đặt trước, nợ phạt và thanh toán
+           trực tuyến trên cổng độc giả.
+
+  Hỏi: Độc giả có xem được phiếu của người khác không?
+  Trả lời: Không. Hệ thống lọc theo mã độc giả đang đăng nhập. Thanh toán hóa đơn
+           của người khác sẽ bị từ chối.
+
+  Hỏi: Đặt trước hoạt động thế nào?
+  Trả lời: Khi hết bản sẵn sàng, độc giả đặt đầu sách. Khi có người trả, bản sao
+           giữ chỗ cho người đầu hàng trong 3 ngày. Quá hạn thì đơn hết hạn.
+
+  Hỏi: Nợ phạt phát sinh từ đâu?
+  Trả lời: Khi thủ thư nhận trả sách: trễ hạn, hỏng hoặc mất. Hệ thống tạo hóa đơn
+           chưa thanh toán và cộng vào nợ độc giả.
+
+  Hỏi: Thanh toán thành công thì đổi những gì?
+  Trả lời: Hóa đơn chuyển đã thanh toán, ghi ngày thanh toán, tổng nợ độc giả giảm.
+           Nếu nợ về mức cho phép thì độc giả được mượn lại.
+
+  Hỏi: Vì sao sau khi nhập OTP phải quay về đúng địa chỉ hệ thống?
+  Trả lời: Cổng thanh toán gọi lại đường dẫn nhận kết quả. Sai địa chỉ thì không
+           cập nhật được hóa đơn, dễ báo không tìm thấy trang.
+
+  Hỏi: Thanh toán online khác thu tiền tại quầy thế nào?
+  Trả lời: Online do độc giả tự nộp qua VNPay. Tại quầy do thủ thư xác nhận thu
+           tiền mặt trên giao diện quản trị.
+
+
+--------------------------------------------------------------------------------
+VIỆC CHUNG CỦA 3 NGƯỜI CLIENT
+--------------------------------------------------------------------------------
+
+  - Dùng chung giao diện client (CSS, menu, hàm gọi API)
+  - C1 lo phần đăng nhập dùng chung; C2 lo phần giỏ dùng chung; C3 không sửa
+    lung tung phần của người khác
+  - Khi bảo vệ, mỗi người chỉ demo và trả lời phần mình, nhưng phải biết
+    phần mình nối với phần kia:
+      C1 tạo phiên đăng nhập
+      C2 dùng phiên đó để mượn
+      C3 dùng phiên đó để xem phiếu và nộp phạt
+
+
+--------------------------------------------------------------------------------
+THỨ TỰ DEMO CỔNG ĐỘC GIẢ
+--------------------------------------------------------------------------------
+
+  1. C1 — Đăng nhập RD001, trang chủ, hồ sơ
+  2. C2 — Tìm sách, thêm giỏ, gửi mượn
+  3. C3 — Xem phiếu / đặt trước / nộp phạt VNPay
+
+
+--------------------------------------------------------------------------------
+ĐIỀN TÊN
+--------------------------------------------------------------------------------
+
+  Người | Họ tên | MSSV | Phần
+  ------+--------+------+------------------------------------------
+  C1    |        |      | Đăng nhập, đăng ký, trang chủ, hồ sơ
+  C2    |        |      | Danh mục sách, giỏ mượn, nội quy
+  C3    |        |      | Phiếu mượn, đặt trước, phạt, thanh toán
+
+
+================================================================================
+Hết file. Dùng để học và bảo vệ phần cổng độc giả.
+================================================================================

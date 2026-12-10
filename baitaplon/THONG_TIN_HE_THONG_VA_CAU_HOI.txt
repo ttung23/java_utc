@@ -1,0 +1,389 @@
+================================================================================
+  HỆ THỐNG QUẢN LÝ THƯ VIỆN THÔNG MINH — THÔNG TIN + CÂU HỎI ÔN TẬP
+  (Bảng dữ liệu, quan hệ, luồng nghiệp vụ, hỏi đáp bảo vệ)
+================================================================================
+
+Ghi chú:
+  - Phần giải thích viết hoàn toàn bằng tiếng Việt.
+  - Tên bảng / cột / trạng thái trong ngoặc là tên dùng trong mã nguồn & CSDL
+    (giữ nguyên để khớp code; không phải phần bắt buộc đọc khi hiểu nghiệp vụ).
+
+
+--------------------------------------------------------------------------------
+1) HỆ THỐNG LÀ GÌ?
+--------------------------------------------------------------------------------
+
+Tên đầy đủ: Hệ thống quản lý thư viện thông minh
+  (trong đề/bài nộp thường ghi tắt: SLMS — Smart Library Management System)
+Môn / ngữ cảnh: Bài tập lớn Java — Đại học Giao thông Vận tải (UTC)
+
+Mục tiêu:
+  Quản lý sách, độc giả, mượn–trả, phạt, đặt trước và thanh toán tiền phạt.
+
+Hai cổng sử dụng:
+  - Cổng độc giả: đường dẫn /client/
+      → Độc giả tự tìm sách, giữ giỏ mượn, xem phiếu, nộp phạt trực tuyến
+  - Cổng thủ thư / quản trị: đường dẫn gốc /
+      → Thủ thư mượn–trả tại quầy, quản kho, thu phạt, xem báo cáo
+
+Công nghệ chính:
+  - Phía máy chủ: Java 17, máy vụ web kiểu REST (HttpServer của Java)
+  - Phía giao diện: HTML, CSS, JavaScript tĩnh
+  - Cơ sở dữ liệu: Oracle thật; nếu không có thì dùng H2 giả lập cú pháp Oracle
+  - Thanh toán: cổng thử nghiệm VNPay (Sandbox)
+
+Kiến trúc 3 tầng:
+  Giao diện → Lớp xử lý yêu cầu (API) → Lớp nghiệp vụ → Lớp truy cập dữ liệu → CSDL
+
+
+--------------------------------------------------------------------------------
+2) HỆ THỐNG GỒM NHỮNG BẢNG NÀO?
+--------------------------------------------------------------------------------
+
+Tổng khoảng 8–9 bảng:
+
+ (1) Thể loại sách              (CATEGORIES)
+ (2) Đầu sách                   (BOOKS)
+ (3) Bản sao sách               (BOOK_COPIES)
+ (4) Độc giả                    (READERS)
+ (5) Tài khoản cán bộ           (STAFF_USERS)
+ (6) Phiếu mượn–trả             (LOANS)
+ (7) Hóa đơn phạt               (FINES)
+ (8) Đặt trước sách             (RESERVATIONS)
+ (9) Kệ sách (nếu đã nâng cấp)  (SHELVES)
+
+
+---------- CHI TIẾT TỪNG BẢNG ----------
+
+[Thể loại sách — CATEGORIES]
+  Khóa chính: mã thể loại (category_id)
+  Nội dung: tên thể loại, mô tả
+  Vai trò: phân nhóm đầu sách
+
+[Đầu sách — BOOKS]
+  Khóa chính: mã ISBN (isbn)
+  Khóa ngoại: mã thể loại → bảng thể loại
+  Nội dung: tên sách, tác giả, NXB, năm XB, vị trí, kệ…
+  Vai trò: thông tin đầu sách (một ISBN = một đầu sách)
+
+[Bản sao sách — BOOK_COPIES]
+  Khóa chính: mã bản sao (copy_id)
+  Khóa ngoại: ISBN → đầu sách
+  Duy nhất: mã vạch (barcode)
+  Nội dung: ngày nhập, giá, trạng thái
+  Trạng thái (tiếng Việt → tên trong code):
+    Sẵn sàng mượn     → Available
+    Đang được mượn    → Loaned
+    Đang giữ chỗ      → Reserved
+    Bị hỏng           → Damaged
+    Bị mất            → Lost
+  Vai trò: bản vật lý thật để mượn (quầy quét mã vạch)
+
+[Độc giả — READERS]
+  Khóa chính: mã độc giả (reader_id)
+  Nội dung: họ tên, loại độc giả, hạn thẻ, nợ phạt, trạng thái thẻ,
+            email, điện thoại, mật khẩu đã mã hóa
+  Loại độc giả:
+    Sinh viên   → STUDENT
+    Giảng viên  → LECTURER
+  Trạng thái thẻ:
+    Đang hoạt động → ACTIVE
+    Hết hạn        → EXPIRED
+    Bị khóa        → BLOCKED
+  Vai trò: hồ sơ độc giả + tổng nợ phạt (balance_fine)
+
+[Tài khoản cán bộ — STAFF_USERS]
+  Khóa chính: mã nhân viên (staff_id)
+  Tên đăng nhập duy nhất (username)
+  Nội dung: họ tên, mật khẩu mã hóa, vai trò, trạng thái
+  Vai trò: đăng nhập khu quản trị (thủ thư / quản trị viên)
+
+[Phiếu mượn–trả — LOANS]
+  Khóa chính: mã phiếu (loan_id)
+  Khóa ngoại: mã độc giả → độc giả; mã bản sao → bản sao
+  Nội dung: ngày mượn, hạn trả, ngày trả, trạng thái, số lần gia hạn
+  Trạng thái phiếu:
+    Đang mượn           → BORROWED
+    Đã trả              → RETURNED
+    Quá hạn / trả trễ   → OVERDUE
+    Trả bị hỏng         → DAMAGED_RETURN
+    Khai báo mất        → LOST_RETURN
+  Vai trò: mỗi lần mượn gắn với đúng một bản sao
+
+[Hóa đơn phạt — FINES]
+  Khóa chính: mã phạt (fine_id)
+  Khóa ngoại: mã phiếu mượn → phiếu mượn–trả
+  Nội dung: lý do, số tiền, trạng thái thanh toán, ngày thanh toán
+  Trạng thái thanh toán:
+    Chưa thanh toán → Unpaid
+    Đã thanh toán   → Paid
+  Vai trò: phạt trễ hạn / hỏng / mất
+
+[Đặt trước — RESERVATIONS]
+  Khóa chính: mã đặt trước (reservation_id)
+  Khóa ngoại: mã độc giả → độc giả; ISBN → đầu sách
+  Nội dung: ngày đặt, hạn giữ chỗ, trạng thái
+  Trạng thái:
+    Đang chờ     → Pending
+    Đã nhận      → Fulfilled
+    Hết hạn      → Expired
+    Đã hủy       → Cancelled
+  Vai trò: xếp hàng khi không còn bản sẵn sàng mượn
+
+
+---------- SƠ ĐỒ QUAN HỆ (TÓM TẮT) ----------
+
+  Thể loại ──1:*── Đầu sách ──1:*── Bản sao
+                                       │
+  Độc giả ──1:*── Phiếu mượn–trả ──*───┘
+     │                 │
+     │                 └──1:*── Hóa đơn phạt
+     │
+     └──1:*── Đặt trước ──*── Đầu sách
+
+  Tài khoản cán bộ: bảng riêng, phục vụ đăng nhập quản trị
+
+
+--------------------------------------------------------------------------------
+3) QUY TẮC NGHIỆP VỤ QUAN TRỌNG
+--------------------------------------------------------------------------------
+
+Điều kiện được mượn sách:
+  - Thẻ còn hạn sử dụng
+  - Thẻ đang hoạt động
+  - Tổng nợ phạt ≤ 50.000 đồng
+  - Chưa vượt hạn mức:
+      Sinh viên : tối đa 5 cuốn, mượn 14 ngày
+      Giảng viên: tối đa 10 cuốn, mượn 30 ngày
+  - Bản sao phải “sẵn sàng mượn” (hoặc “đang giữ chỗ” đúng chủ đặt trước)
+
+Phạt:
+  - Trễ hạn: 5.000 đồng / ngày / cuốn
+  - Hỏng hoặc mất: bồi thường khoảng 100%–200% giá bản sao
+    (mất thường tính khoảng 150%)
+  - Hệ thống tạo hóa đơn “chưa thanh toán” và cộng vào nợ độc giả
+
+Đặt trước:
+  - Chỉ khi không còn bản sẵn sàng mượn
+  - Khi có người trả: nếu còn hàng chờ → bản sao chuyển “giữ chỗ”, giữ 3 ngày
+  - Quá 3 ngày không đến lấy → hết hạn, bản sao về “sẵn sàng mượn”
+
+Thanh toán phạt:
+  - Tại quầy (thủ thư): xác nhận thu tiền mặt
+  - Trên cổng độc giả: thanh toán qua VNPay (môi trường thử nghiệm)
+      → VNPay gọi lại đường dẫn trả kết quả
+      → hệ thống đánh dấu “đã thanh toán” và giảm nợ
+
+
+--------------------------------------------------------------------------------
+4) CÁC LUỒNG HOẠT ĐỘNG CHÍNH
+--------------------------------------------------------------------------------
+
+===== LUỒNG A: ĐĂNG NHẬP =====
+  Độc giả: trang đăng nhập client → gọi API đăng nhập (vai trò độc giả)
+         → nhận mã phiên → vào cổng /client/
+  Cán bộ : trang đăng nhập staff → gọi API đăng nhập (vai trò thủ thư/admin)
+         → vào bảng điều khiển / quản lý sách / mượn trả…
+
+
+===== LUỒNG B: LẬP PHIẾU MƯỢN TẠI QUẦY (UC21) =====
+  1. Thủ thư nhập mã độc giả → kiểm tra đủ điều kiện mượn
+  2. Quét mã vạch bản sao → phải đang sẵn sàng mượn
+  3. Xác nhận mượn
+  4. Tạo phiếu mượn (đang mượn), hạn trả theo loại độc giả
+  5. Bản sao chuyển sang “đang được mượn”
+
+
+===== LUỒNG C: NHẬN TRẢ SÁCH TẠI QUẦY (UC22) =====
+  1. Quét mã vạch → tìm phiếu đang mượn / quá hạn
+  2a. Trả đúng hạn, sách bình thường:
+        phiếu = đã trả; bản sao = sẵn sàng (hoặc giữ chỗ nếu có đặt trước)
+  2b. Trả trễ hạn:
+        tính số ngày trễ × 5.000
+        tạo hóa đơn chưa thanh toán, cộng nợ độc giả
+  2c. Hỏng / mất:
+        tạo hóa đơn theo % giá; bản sao = hỏng / mất
+
+
+===== LUỒNG D: ĐỘC GIẢ TÌM SÁCH VÀ GIỎ MƯỢN =====
+  1. Đăng nhập (ví dụ RD001)
+  2. Tra cứu danh mục sách
+  3. Thêm vào giỏ mượn
+  4. Gửi yêu cầu / xem phiếu mượn, đặt trước của mình
+
+
+===== LUỒNG E: ĐẶT TRƯỚC =====
+  1. Độc giả đặt đầu sách khi hết bản sẵn sàng
+  2. Tạo đơn đặt trước “đang chờ”
+  3. Khi có người trả: bản sao giữ chỗ cho người đầu hàng (3 ngày)
+  4. Quá hạn không lấy → đơn hết hạn
+
+
+===== LUỒNG F: NỘP PHẠT QUA VNPAY (CỔNG ĐỘC GIẢ) =====
+  1. Vào trang khoản phạt → chọn khoản chưa thanh toán
+  2. Tạo yêu cầu thanh toán VNPay
+  3. Chuyển sang trang cổng thanh toán thử nghiệm
+  4. Nhập thẻ test + mã OTP
+  5. VNPay gọi lại đường dẫn nhận kết quả của hệ thống
+  6. Máy chủ kiểm tra chữ ký → đánh dấu đã thanh toán
+  7. Hiện trang kết quả thanh toán
+
+
+===== LUỒNG G: THU PHẠT TẠI QUẦY =====
+  1. Thủ thư mở danh sách hóa đơn phạt
+  2. Bấm thu tiền
+  3. Hóa đơn = đã thanh toán; trừ nợ độc giả
+
+
+===== LUỒNG H: VÒNG ĐỜI BẢN SAO =====
+  Sẵn sàng mượn → Đang mượn           (cho mượn)
+  Đang mượn     → Sẵn sàng mượn       (trả, không ai đặt)
+  Đang mượn     → Giữ chỗ             (trả, có đặt trước)
+  Giữ chỗ       → Đang mượn           (người đặt đến nhận)
+  Giữ chỗ       → Sẵn sàng mượn       (quá 3 ngày)
+  Đang mượn     → Hỏng / Mất          (báo hỏng hoặc mất)
+
+
+--------------------------------------------------------------------------------
+5) CÁC NHÓM CHỨC NĂNG API (HIỂU Ý NGHĨA, KHÔNG CẦN HỌC THUỘC ĐƯỜNG DẪN)
+--------------------------------------------------------------------------------
+
+  Nhóm xác thực      : đăng nhập / đăng xuất
+  Nhóm kho sách      : sách, thể loại, kệ, độc giả
+  Nhóm mượn–trả      : lập phiếu mượn, nhận trả, quét mã, đặt trước
+  Nhóm phạt          : xem phạt, thu tại quầy, thanh toán VNPay
+  Nhóm thống kê      : dashboard, biểu đồ
+  Nhóm cổng độc giả  : các API dành riêng cho /client/
+
+
+--------------------------------------------------------------------------------
+6) TÀI KHOẢN VÀ THẺ THỬ NGHIỆM
+--------------------------------------------------------------------------------
+
+Độc giả mẫu : RD001 / mật khẩu 123456  (còn RD002…)
+Thủ thư mẫu : librarian / 123456
+Quản trị mẫu: admin / admin123
+
+Thẻ thử VNPay (giao dịch thành công trên môi trường test):
+  Ngân hàng: NCB
+  Số thẻ: 9704198526191432198
+  Chủ thẻ: NGUYEN VAN A
+  Ngày phát hành: 07/15
+  Mã OTP: 123456
+
+
+--------------------------------------------------------------------------------
+7) CÂU HỎI VÀ CÂU TRẢ LỜI (ÔN BẢO VỆ)
+--------------------------------------------------------------------------------
+
+Câu 1. Hệ thống gồm những bảng nào?
+Trả lời: Thể loại, đầu sách, bản sao, độc giả, tài khoản cán bộ, phiếu mượn–trả,
+    hóa đơn phạt, đặt trước (và kệ sách nếu có). Quan hệ chính: một đầu sách
+    có nhiều bản sao; một độc giả có nhiều phiếu mượn; một phiếu mượn có thể
+    sinh nhiều hóa đơn phạt; đặt trước gắn độc giả với đầu sách.
+
+Câu 2. Vì sao tách “đầu sách” và “bản sao”?
+Trả lời: Đầu sách mô tả thông tin chung (tên, tác giả, ISBN). Bản sao là cuốn
+    vật lý cụ thể để mượn, mỗi cuốn có mã vạch, giá và trạng thái riêng.
+    Một đầu sách có thể có nhiều bản sao.
+
+Câu 3. Điều kiện độc giả được mượn sách là gì?
+Trả lời: Thẻ đang hoạt động và còn hạn; số sách đang mượn chưa vượt mức tối đa;
+    nợ phạt ≤ 50.000 đồng; bản sao sẵn sàng mượn (hoặc đang giữ chỗ đúng người).
+
+Câu 4. Hạn mức sinh viên và giảng viên khác nhau thế nào?
+Trả lời: Sinh viên tối đa 5 cuốn trong 14 ngày. Giảng viên tối đa 10 cuốn trong 30 ngày.
+
+Câu 5. Luồng mượn sách tại quầy diễn ra thế nào?
+Trả lời: Kiểm tra độc giả → quét mã vạch → tạo phiếu đang mượn → bản sao chuyển
+    “đang mượn” → hệ thống tự tính ngày hạn trả theo loại độc giả.
+
+Câu 6. Trả sách trễ hạn xử lý thế nào?
+Trả lời: Tính số ngày trễ × 5.000 đồng, tạo hóa đơn chưa thanh toán, cộng vào
+    nợ độc giả, cập nhật ngày trả và trạng thái phiếu/bản sao.
+
+Câu 7. Phạt hỏng hoặc mất tính thế nào?
+Trả lời: Theo phần trăm giá bản sao (khoảng 100%–200%, mất thường ~150%), tạo
+    hóa đơn phạt, đổi trạng thái bản sao thành hỏng hoặc mất.
+
+Câu 8. Đặt trước dùng khi nào? Hết hạn thế nào?
+Trả lời: Khi không còn bản sẵn sàng mượn. Khi có người trả, nếu còn hàng chờ thì
+    giữ chỗ 3 ngày cho người đầu hàng; quá 3 ngày đơn hết hạn, bản sao về sẵn sàng.
+
+Câu 9. Hóa đơn phạt gắn với bảng nào? Thanh toán xong đổi gì?
+Trả lời: Gắn với phiếu mượn–trả. Sau khi thanh toán: trạng thái “đã thanh toán”,
+    ghi ngày thanh toán, giảm tổng nợ của độc giả.
+
+Câu 10. Độc giả nộp phạt trực tuyến theo luồng nào?
+Trả lời: Tạo yêu cầu thanh toán → sang cổng VNPay thử nghiệm → nhập thẻ và OTP
+     → hệ thống nhận kết quả, kiểm tra chữ ký → đánh dấu đã thanh toán → hiện
+     trang kết quả.
+
+Câu 11. Thu phạt tại quầy khác nộp phạt online thế nào?
+Trả lời: Quầy: thủ thư xác nhận thu tiền mặt trên giao diện quản trị.
+     Online: độc giả thanh toán qua VNPay rồi hệ thống tự cập nhật.
+
+Câu 12. Hệ thống có những vai trò người dùng nào?
+Trả lời: Độc giả; thủ thư; quản trị viên. Phân quyền theo vai trò sau khi đăng nhập.
+
+Câu 13. Vì sao tách bảng cán bộ và bảng độc giả?
+Trả lời: Độc giả gắn với mượn sách và nợ phạt; cán bộ quản trị kho và quầy.
+     Tách ra để bảo mật và phân quyền rõ ràng.
+
+Câu 14. Bản sao có những trạng thái nào?
+Trả lời: Sẵn sàng mượn, đang mượn, giữ chỗ, hỏng, mất.
+
+Câu 15. Hệ thống dùng loại cơ sở dữ liệu nào?
+Trả lời: Ưu tiên Oracle. Không kết nối được thì chạy H2 tương thích cú pháp Oracle
+     (phù hợp máy cá nhân hoặc máy chủ miễn phí).
+
+Câu 16. Phía máy chủ tổ chức thế nào?
+Trả lời: Kiểu dịch vụ REST trả JSON. Luồng xử lý: nhận yêu cầu → nghiệp vụ →
+     truy cập dữ liệu → cơ sở dữ liệu.
+
+Câu 17. Nếu nợ phạt vượt quá 50.000 đồng thì sao?
+Trả lời: Bị khóa quyền mượn sách mới cho đến khi nộp phạt về mức cho phép.
+
+Câu 18. Tóm tắt trình tự mượn sách?
+Trả lời: Kiểm tra thẻ độc giả → kiểm tra điều kiện mượn → kiểm tra bản sao sẵn sàng
+     → tạo phiếu mượn → cập nhật bản sao đang mượn → trả kết quả thành công.
+
+Câu 19. Đường dẫn nhận kết quả VNPay là gì? Vì sao quan trọng?
+Trả lời: Là địa chỉ hệ thống để VNPay gọi lại sau khi thanh toán xong. Nếu ghi sai
+     tên miền hoặc dùng địa chỉ máy local không public thì sau OTP sẽ báo không tìm thấy trang.
+
+Câu 20. Đưa hệ thống lên máy chủ đám mây cần lưu ý gì?
+Trả lời: Phải lắng nghe đúng cổng do nền tảng cấp; cấu hình đúng đường dẫn nhận
+     kết quả thanh toán theo tên miền thật; gói miễn phí có thể ngủ máy và mất
+     dữ liệu tạm nếu không gắn ổ lưu bền.
+
+
+--------------------------------------------------------------------------------
+8) GỢI Ý CÂU HỎI MỞ (THẦY CÓ THỂ HỎI THÊM)
+--------------------------------------------------------------------------------
+
+- Vẽ quan hệ giữa đầu sách, bản sao và phiếu mượn.
+- Hai người cùng muốn mượn một mã vạch thì hệ thống xử lý thế nào?
+- Vì sao hóa đơn phạt gắn vào phiếu mượn mà không gắn thẳng vào độc giả?
+- Thông báo kết quả về trình duyệt và thông báo máy chủ–máy chủ khác nhau thế nào?
+- Làm sao tránh giả mạo kết quả thanh toán? (chữ ký mật mã + khóa bí mật)
+- Gia hạn phiếu mượn bị giới hạn ra sao?
+- Màn hình báo cáo lấy số liệu từ những bảng nào?
+
+
+--------------------------------------------------------------------------------
+9) ÁNH XẠ NHANH: BẢNG DỮ LIỆU ↔ MÀN HÌNH
+--------------------------------------------------------------------------------
+
+Thể loại / đầu sách / bản sao / kệ  → quản lý sách, danh mục, kệ, catalog độc giả
+Độc giả / tài khoản cán bộ          → độc giả, đăng nhập client, đăng nhập staff, hồ sơ
+Phiếu mượn–trả                      → mượn trả admin, phiếu mượn client, quét mã
+Hóa đơn phạt                        → phạt admin, phạt client, thanh toán VNPay
+Đặt trước                           → đặt trước admin và client
+Thống kê tổng hợp                   → bảng điều khiển (dashboard)
+
+
+================================================================================
+File này dùng để hiểu hệ thống và ôn bảo vệ bằng tiếng Việt.
+Phân công 6 người: xem file PHAN_CONG_6_NGUOI.txt
+================================================================================
